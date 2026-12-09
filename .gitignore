@@ -1,0 +1,12 @@
+# Build output
+bin/
+dist/
+
+# Collected cluster data: sensitive, never commit it
+openshifthound-*/
+*.zip
+
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store

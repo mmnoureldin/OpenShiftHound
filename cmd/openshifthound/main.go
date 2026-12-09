@@ -1,0 +1,414 @@
+// Command openshifthound collects OpenShift data for attack-path analysis in
+// BloodHound. This file is only the command-line front end: it parses flags,
+// builds API clients and calls the internal packages that do the work.
+//
+// GO LEARNING NOTES
+//   - A program's entry point is func main() in package main.
+//   - By convention executables live in cmd/<name>/main.go, and reusable code
+//     lives in other packages (here internal/...). `go build ./cmd/openshifthound`
+//     produces the binary.
+//   - We use only the standard "flag" package for the CLI to keep dependencies
+//     minimal. Larger tools often use github.com/spf13/cobra instead.
+//
+// COMMANDS
+//
+//	openshifthound whoami    show identity and what it may list (read-only, quick)
+//	openshifthound collect   collect raw data into a folder
+//	openshifthound version   print the version
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/url"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/dynamic"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/metadata"
+	"k8s.io/client-go/rest"
+
+	"github.com/mmnoureldin/OpenShiftHound/internal/auth"
+	"github.com/mmnoureldin/OpenShiftHound/internal/collector"
+	"github.com/mmnoureldin/OpenShiftHound/internal/identity"
+)
+
+// version is replaced at build time with:
+//
+//	go build -ldflags "-X main.version=v0.1.0" ./cmd/openshifthound
+//
+// (-X sets a string variable in a package; the Makefile does this from git tags.)
+var version = "dev"
+
+// tokenEnv lets users pass a token without putting it on the command line,
+// where it would be visible in shell history and to other users via `ps`.
+const tokenEnv = "OPENSHIFTHOUND_TOKEN"
+
+func main() {
+	// os.Args[0] is the program name; os.Args[1] is the sub-command.
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+
+	// NotifyContext returns a context that is cancelled when the user
+	// presses Ctrl+C (SIGINT) or the process is asked to stop (SIGTERM).
+	// Every API call receives this ctx, so in-flight work stops promptly.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var err error
+	switch os.Args[1] {
+	case "whoami":
+		err = runWhoAmI(ctx, os.Args[2:])
+	case "collect":
+		err = runCollect(ctx, os.Args[2:])
+	case "version", "--version", "-v":
+		fmt.Println("openshifthound", version)
+	case "help", "-h", "--help":
+		usage()
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n\n", os.Args[1])
+		usage()
+		os.Exit(2)
+	}
+
+	if err != nil {
+		// flag.ErrHelp means the user asked for -h; the flag package
+		// already printed the help, so exit quietly.
+		if errors.Is(err, flag.ErrHelp) {
+			os.Exit(0)
+		}
+		fmt.Fprintln(os.Stderr, "error:", err)
+		// NOTE: os.Exit skips deferred calls (stop() above). That's fine
+		// here because the process is ending anyway.
+		os.Exit(1)
+	}
+}
+
+func usage() {
+	fmt.Fprint(os.Stderr, `openshifthound - collect OpenShift data for attack-path analysis
+
+Usage:
+  openshifthound <command> [flags]
+
+Commands:
+  whoami    Show the current identity and which resources it may list
+  collect   Collect raw cluster data into an output folder
+  version   Print the version
+
+Authentication (tried in this order):
+  1. --server + --token (or the OPENSHIFTHOUND_TOKEN environment variable)
+  2. In-cluster service account (when running inside a pod)
+  3. Your kubeconfig: whatever 'oc login' saved (or --kubeconfig / --context)
+
+Run 'openshifthound <command> -h' for the flags of a command.
+`)
+}
+
+// ---------------------------------------------------------------------------
+// Shared flags and client setup
+// ---------------------------------------------------------------------------
+
+// common holds the flags every command accepts.
+type common struct {
+	auth    auth.Options
+	verbose bool
+}
+
+// addCommonFlags registers the shared flags on a FlagSet.
+//
+// GO NOTE: fs.StringVar(&x, ...) passes a POINTER to x. When fs.Parse runs it
+// writes the parsed value straight into our struct field.
+// The flag package accepts both -flag and --flag.
+func addCommonFlags(fs *flag.FlagSet) *common {
+	c := &common{}
+	fs.StringVar(&c.auth.Server, "server", "", "API server URL, e.g. https://api.cluster.example.com:6443 (use with --token)")
+	fs.StringVar(&c.auth.Token, "token", "", "bearer token (prefer the "+tokenEnv+" env var to keep it out of shell history)")
+	fs.StringVar(&c.auth.CAFile, "certificate-authority", "", "PEM file with the cluster CA, to verify the server certificate")
+	fs.BoolVar(&c.auth.Insecure, "insecure-skip-tls-verify", false, "do not verify the server certificate (labs only)")
+	fs.StringVar(&c.auth.Kubeconfig, "kubeconfig", "", "kubeconfig file (default: $KUBECONFIG or ~/.kube/config)")
+	fs.StringVar(&c.auth.Context, "context", "", "kubeconfig context to use (default: current context)")
+	fs.BoolVar(&c.verbose, "verbose", false, "debug logging")
+	return c
+}
+
+// clients bundles the three API clients we use. They share one rest.Config
+// (and therefore one connection pool and rate limiter settings).
+type clients struct {
+	cfg    *rest.Config
+	source auth.Source
+	cs     kubernetes.Interface // typed client: identity checks, discovery, server version
+	dyn    dynamic.Interface    // generic client: reads any resource as JSON
+	meta   metadata.Interface   // metadata-only client: Secrets without values
+}
+
+func (c *common) connect(log *slog.Logger) (*clients, error) {
+	// Fall back to the environment variable when --token wasn't given.
+	if c.auth.Token == "" {
+		c.auth.Token = os.Getenv(tokenEnv)
+	}
+	c.auth.UserAgent = "openshifthound/" + version
+	c.auth.QPS, c.auth.Burst = 50, 100
+
+	cfg, source, err := auth.BuildConfig(c.auth)
+	if err != nil {
+		return nil, err
+	}
+	if cfg.Insecure {
+		log.Warn("TLS verification is DISABLED: the connection could be intercepted. Use only in labs.")
+	}
+	log.Debug("connecting", "server", cfg.Host, "auth", source)
+
+	cs, err := kubernetes.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	dyn, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	meta, err := metadata.NewForConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &clients{cfg: cfg, source: source, cs: cs, dyn: dyn, meta: meta}, nil
+}
+
+func newLogger(verbose bool) *slog.Logger {
+	level := slog.LevelInfo
+	if verbose {
+		level = slog.LevelDebug
+	}
+	// Logs go to stderr so stdout stays clean for real output (e.g. --json).
+	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+}
+
+// whoAmI wraps identity.WhoAmI with a clearer message for bad tokens.
+func whoAmI(ctx context.Context, cl *clients) (identity.Identity, error) {
+	id, err := identity.WhoAmI(ctx, cl.cs, cl.dyn)
+	if err != nil && apierrors.IsUnauthorized(err) {
+		return id, fmt.Errorf("the server rejected the credentials (401): token expired or invalid? (auth source: %s)", cl.source)
+	}
+	return id, err
+}
+
+// groupResources converts targets into the form identity.CanList expects.
+func groupResources(targets []collector.Target) []schema.GroupResource {
+	out := make([]schema.GroupResource, 0, len(targets))
+	for _, t := range targets {
+		out = append(out, schema.GroupResource{Group: t.Group, Resource: t.Resource})
+	}
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// whoami
+// ---------------------------------------------------------------------------
+
+func runWhoAmI(ctx context.Context, args []string) error {
+	// Each sub-command gets its own FlagSet. ContinueOnError makes Parse
+	// return an error instead of calling os.Exit itself.
+	fs := flag.NewFlagSet("whoami", flag.ContinueOnError)
+	c := addCommonFlags(fs)
+	asJSON := fs.Bool("json", false, "print JSON instead of a table")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	log := newLogger(c.verbose)
+
+	cl, err := c.connect(log)
+	if err != nil {
+		return err
+	}
+	id, err := whoAmI(ctx, cl)
+	if err != nil {
+		return err
+	}
+	access := identity.CanList(ctx, cl.cs, groupResources(collector.DefaultTargets))
+
+	if *asJSON { // fs.Bool returned a *bool, so we dereference it with *
+		// An anonymous struct: handy for one-off JSON shapes.
+		out := struct {
+			Server     string            `json:"server"`
+			AuthSource string            `json:"authSource"`
+			Identity   identity.Identity `json:"identity"`
+			Access     []identity.Access `json:"access"`
+		}{cl.cfg.Host, string(cl.source), id, access}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
+	}
+
+	fmt.Printf("Server:      %s\n", cl.cfg.Host)
+	fmt.Printf("Auth source: %s\n", cl.source)
+	fmt.Printf("User:        %s\n", id.Username)
+	fmt.Printf("Groups:      %s\n", strings.Join(id.Groups, ", "))
+	fmt.Println()
+
+	// tabwriter aligns columns separated by \t.
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "RESOURCE\tCAN LIST\tNOTE")
+	allowed := 0
+	for _, a := range access {
+		name := a.Resource
+		if a.Group != "" {
+			name += "." + a.Group
+		}
+		can, note := "no", a.Reason
+		if a.Allowed {
+			can = "yes"
+			allowed++
+		}
+		if a.Error != "" {
+			can, note = "?", a.Error
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", name, can, note)
+	}
+	tw.Flush()
+	fmt.Printf("\n%d of %d resource types listable cluster-wide.\n", allowed, len(access))
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// collect
+// ---------------------------------------------------------------------------
+
+func runCollect(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("collect", flag.ContinueOnError)
+	c := addCommonFlags(fs)
+	output := fs.String("output", "", "output folder (default: ./openshifthound-<host>-<UTC time>)")
+	workers := fs.Int("workers", 4, "resource types collected in parallel")
+	pageSize := fs.Int64("page-size", 500, "objects per API request")
+	skipSecrets := fs.Bool("skip-secrets", false, "do not collect Secret metadata at all")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	log := newLogger(c.verbose)
+	started := time.Now().UTC()
+
+	// 1. Connect and find out who we are. A 401 here stops the run early.
+	cl, err := c.connect(log)
+	if err != nil {
+		return err
+	}
+	id, err := whoAmI(ctx, cl)
+	if err != nil {
+		return err
+	}
+	log.Info("authenticated", "user", id.Username, "auth", cl.source, "server", cl.cfg.Host)
+
+	serverVersion := ""
+	if v, err := cl.cs.Discovery().ServerVersion(); err == nil {
+		serverVersion = v.GitVersion
+	}
+
+	// 2. Discovery: which of our targets does this cluster serve?
+	targets := collector.DefaultTargets
+	resolved, missing, warnings, err := collector.Resolve(cl.cs.Discovery(), targets)
+	if err != nil {
+		return err
+	}
+
+	// 3. Access: drop targets we may not list (saves pointless 403s) and
+	//    record why, so the analyzer knows the data is partial.
+	access := identity.CanList(ctx, cl.cs, groupResources(targets))
+	allowed := make(map[schema.GroupResource]identity.Access, len(access))
+	for _, a := range access {
+		allowed[schema.GroupResource{Group: a.Group, Resource: a.Resource}] = a
+	}
+
+	var toCollect []collector.ResolvedTarget
+	for _, t := range resolved {
+		a := allowed[schema.GroupResource{Group: t.Group, Resource: t.Resource}]
+		switch {
+		case t.Group == "" && t.Resource == "secrets" && *skipSecrets:
+			missing = append(missing, collector.Missing{Group: t.Group, Resource: t.Resource, Reason: "skipped by --skip-secrets"})
+		case !a.Allowed && a.Error == "":
+			missing = append(missing, collector.Missing{Group: t.Group, Resource: t.Resource, Reason: "not allowed to list cluster-wide"})
+		default:
+			// Allowed, or the access check itself failed: try anyway and
+			// let the real API call decide.
+			toCollect = append(toCollect, t)
+		}
+	}
+	for _, m := range missing {
+		log.Warn("not collected", "resource", m.Resource, "group", m.Group, "reason", m.Reason)
+	}
+
+	// 4. Collect.
+	dir := *output
+	if dir == "" {
+		dir = defaultOutputDir(cl.cfg.Host, started)
+	}
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	log.Info("collecting", "resourceTypes", len(toCollect), "output", dir)
+
+	col := collector.New(cl.dyn, cl.meta, collector.Options{
+		OutputDir: dir, Workers: *workers, PageSize: *pageSize,
+	}, log)
+	results := col.Run(ctx, toCollect)
+
+	// 5. Manifest: always written, even after Ctrl+C, so partial runs are
+	//    still self-describing.
+	m := collector.Manifest{
+		ManifestVersion: collector.ManifestVersion,
+		Tool:            "openshifthound",
+		ToolVersion:     version,
+		StartedAt:       started,
+		FinishedAt:      time.Now().UTC(),
+		Server:          cl.cfg.Host,
+		ServerVersion:   serverVersion,
+		AuthSource:      string(cl.source),
+		Identity:        id,
+		Access:          access,
+		Missing:         missing,
+		Warnings:        warnings,
+		Results:         results,
+	}
+	if err := collector.WriteManifest(dir, m); err != nil {
+		return fmt.Errorf("writing manifest: %w", err)
+	}
+
+	// 6. Summary.
+	complete, objects := 0, 0
+	for _, r := range results {
+		objects += r.Count
+		if r.Complete {
+			complete++
+		}
+	}
+	log.Info("done", "complete", fmt.Sprintf("%d/%d", complete, len(results)),
+		"objects", objects, "notCollected", len(missing), "output", dir)
+
+	if ctx.Err() != nil {
+		return errors.New("interrupted: output is partial (see manifest.json)")
+	}
+	return nil
+}
+
+// defaultOutputDir builds e.g. "openshifthound-api.ocp.example.com-20261209T105200Z".
+//
+// GO NOTE: Go formats times with a REFERENCE DATE instead of %Y-%m-%d codes.
+// The reference is Mon Jan 2 15:04:05 MST 2006 (1 2 3 4 5 6 7), so the layout
+// "20060102T150405Z" means YYYYMMDDTHHMMSSZ.
+func defaultOutputDir(server string, t time.Time) string {
+	host := "cluster"
+	if u, err := url.Parse(server); err == nil && u.Hostname() != "" {
+		host = u.Hostname()
+	}
+	return fmt.Sprintf("openshifthound-%s-%s", host, t.Format("20060102T150405Z"))
+}

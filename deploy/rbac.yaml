@@ -1,0 +1,102 @@
+# Read-only identity for the OpenShiftHound collector.
+#
+# Apply with:   oc apply -f deploy/rbac.yaml
+# Get a token:  oc create token openshifthound -n openshifthound --duration=8h
+#
+# WHAT THIS GRANTS
+# Only "get" and "list" on the API groups the collector reads. No create,
+# update, delete, exec, or impersonation.
+#
+# A NOTE ON SECRETS
+# The collector reads Secrets through the metadata API, so secret VALUES never
+# leave the cluster. RBAC, however, cannot express "metadata only": this role's
+# list permission on secrets would let ANY tool holding the token read values.
+# If that is not acceptable, delete the "secrets" rule below and run the
+# collector with --skip-secrets. You lose the "which SA tokens / pull secrets
+# exist" information, nothing else.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: openshifthound
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: openshifthound
+  namespace: openshifthound
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: openshifthound-reader
+rules:
+  # Core: everything we read except secrets (separate rule below).
+  - apiGroups: [""]
+    resources: ["namespaces", "pods", "serviceaccounts", "nodes"]
+    verbs: ["get", "list"]
+  # Secrets: names/annotations only are collected (see note above).
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "daemonsets", "statefulsets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
+    verbs: ["get", "list"]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["mutatingwebhookconfigurations", "validatingwebhookconfigurations"]
+    verbs: ["get", "list"]
+  - apiGroups: ["security.openshift.io"]
+    resources: ["securitycontextconstraints"]
+    verbs: ["get", "list"]
+  - apiGroups: ["user.openshift.io"]
+    resources: ["users", "groups", "identities"]
+    verbs: ["get", "list"]
+  - apiGroups: ["config.openshift.io"]
+    resources: ["oauths", "infrastructures", "clusterversions"]
+    verbs: ["get", "list"]
+  - apiGroups: ["oauth.openshift.io"]
+    resources: ["oauthclients"]
+    verbs: ["get", "list"]
+  - apiGroups: ["project.openshift.io"]
+    resources: ["projects"]
+    verbs: ["get", "list"]
+  - apiGroups: ["build.openshift.io"]
+    resources: ["buildconfigs", "builds"]
+    verbs: ["get", "list"]
+  - apiGroups: ["image.openshift.io"]
+    resources: ["imagestreams"]
+    verbs: ["get", "list"]
+  - apiGroups: ["apps.openshift.io"]
+    resources: ["deploymentconfigs"]
+    verbs: ["get", "list"]
+  - apiGroups: ["route.openshift.io"]
+    resources: ["routes"]
+    verbs: ["get", "list"]
+  - apiGroups: ["operators.coreos.com"]
+    resources: ["subscriptions", "installplans", "clusterserviceversions", "operatorgroups"]
+    verbs: ["get", "list"]
+  - apiGroups: ["machineconfiguration.openshift.io"]
+    resources: ["machineconfigs", "machineconfigpools"]
+    verbs: ["get", "list"]
+  - apiGroups: ["cloudcredential.openshift.io"]
+    resources: ["credentialsrequests"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: openshifthound-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: openshifthound-reader
+subjects:
+  - kind: ServiceAccount
+    name: openshifthound
+    namespace: openshifthound

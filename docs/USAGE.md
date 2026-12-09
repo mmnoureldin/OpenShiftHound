@@ -1,0 +1,188 @@
+# Usage guide
+
+```
+openshifthound <command> [flags]
+
+Commands:
+  whoami    Show the current identity and which resources it may list
+  collect   Collect raw cluster data into an output folder
+  version   Print the version
+```
+
+Run `openshifthound <command> -h` for a command's flags. Flags accept one or two dashes (`-server` or `--server`).
+
+---
+
+## 1. Authentication
+
+The tool talks directly to the OpenShift API over HTTPS. It never asks for a password: you log in with `oc` (or obtain a token some other way) and the tool reuses the credential. It tries these in order:
+
+| # | Method | When it is used | Example |
+|---|---|---|---|
+| 1 | **Flags** | `--server` and a token are given | `--server https://api.c:6443 --token sha256~...` |
+| 2 | **In-cluster** | Running inside a pod (and no `--kubeconfig`/`--context` given) | nothing to pass |
+| 3 | **Kubeconfig** | Otherwise | after `oc login`, nothing to pass |
+
+### Option A: your `oc login` session
+
+```bash
+oc login https://api.cluster.example.com:6443     # password, SSO or token login
+openshifthound whoami
+```
+
+Pick another kubeconfig or context:
+
+```bash
+openshifthound whoami --kubeconfig ~/clusters/prod.kubeconfig --context admin
+```
+
+### Option B: a token
+
+Keep tokens out of shell history and `ps` output by using the environment variable instead of `--token`:
+
+```bash
+export OPENSHIFTHOUND_TOKEN="$(oc create token openshifthound -n openshifthound --duration=8h)"
+openshifthound whoami --server https://api.cluster.example.com:6443
+```
+
+Any valid bearer token works: an OAuth token (`oc whoami -t`, starts with `sha256~`) or a service account token (a JWT starting with `eyJ`).
+
+### TLS
+
+By default the server certificate is verified using the CA in your kubeconfig, or the one you pass:
+
+```bash
+openshifthound whoami --server https://api.c:6443 --certificate-authority ./ca.crt
+```
+
+For lab clusters with self-signed certificates you can disable verification. The tool prints a warning, because the connection could be intercepted:
+
+```bash
+openshifthound whoami --server https://api.lab:6443 --insecure-skip-tls-verify
+```
+
+---
+
+## 2. `whoami`: check identity and access first
+
+Always run this before collecting. It is quick and makes no changes.
+
+```bash
+openshifthound whoami
+```
+
+```
+Server:      https://api.cluster.example.com:6443
+Auth source: kubeconfig
+User:        system:serviceaccount:openshifthound:openshifthound
+Groups:      system:authenticated, system:serviceaccounts, system:serviceaccounts:openshifthound
+
+RESOURCE                                               CAN LIST  NOTE
+clusterroles.rbac.authorization.k8s.io                 yes       RBAC: allowed by ClusterRoleBinding "openshifthound-reader" ...
+securitycontextconstraints.security.openshift.io       yes       ...
+machineconfigs.machineconfiguration.openshift.io       no
+...
+35 of 37 resource types listable cluster-wide.
+```
+
+`--json` prints the same information as JSON.
+
+Anything marked `no` will be missing from the graph. A missing edge then means "unknown", not "safe".
+
+---
+
+## 3. `collect`: gather raw data
+
+```bash
+openshifthound collect
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--output DIR` | `./openshifthound-<host>-<UTC time>` | Where to write the files |
+| `--workers N` | `4` | Resource types collected in parallel |
+| `--page-size N` | `500` | Objects per API request |
+| `--skip-secrets` | off | Don't collect Secret metadata at all |
+| `--verbose` | off | Debug logging |
+| plus all authentication flags from section 1 | | |
+
+What happens:
+
+1. Connects and checks who you are (stops on an expired or invalid token).
+2. Asks the server which APIs it serves (`oc api-resources`). APIs that don't exist on this cluster (e.g. no OLM) are recorded as missing instead of failing.
+3. Checks which of those you may list, and skips the ones you can't.
+4. Pages through each resource type and streams objects to disk.
+5. Writes `manifest.json`, even if you press Ctrl+C half-way.
+
+Progress is logged to stderr:
+
+```
+level=INFO msg=authenticated user=system:serviceaccount:openshifthound:openshifthound auth=kubeconfig ...
+level=INFO msg=collecting resourceTypes=35 output=openshifthound-api.cluster.example.com-20261209T105200Z
+level=INFO msg=collected resource=securitycontextconstraints.security.openshift.io objects=9 pages=1
+level=INFO msg=collected resource=pods objects=812 pages=2
+...
+level=INFO msg=done complete=35/35 objects=15432 notCollected=2 output=...
+```
+
+### Large clusters
+
+- Raise `--page-size` (e.g. `2000`) if you see "continue token expired" errors. These happen when one resource type takes longer than a few minutes to page through.
+- `--workers` above about 8 rarely helps; the API server's own rate limits become the bottleneck.
+
+---
+
+## 4. Output format
+
+```
+openshifthound-api.cluster.example.com-20261209T105200Z/
+├── manifest.json
+└── resources/
+    ├── core_pods.json
+    ├── core_secrets.json                                  (metadata only)
+    ├── rbac.authorization.k8s.io_clusterrolebindings.json
+    ├── security.openshift.io_securitycontextconstraints.json
+    └── ...
+```
+
+Each `resources/*.json` file:
+
+```json
+{"group":"security.openshift.io","kind":"SecurityContextConstraints","namespaced":false,"resource":"securitycontextconstraints","version":"v1","items":[
+{"apiVersion":"security.openshift.io/v1","kind":"SecurityContextConstraints","metadata":{"name":"privileged", ...}, ...},
+...
+]}
+```
+
+Objects are exactly what the API returned, minus `metadata.managedFields` and the `kubectl.kubernetes.io/last-applied-configuration` annotation.
+
+Secrets are reduced to `apiVersion`, `kind`, `type` and `metadata`, so the values are never present.
+
+`manifest.json` records the tool version, server, Kubernetes version, the identity used, the access check per resource, anything **missing** with a reason, warnings, and per-resource results (`count`, `pages`, `complete`, `error`). Check `complete` and `missing` before trusting conclusions drawn from the data.
+
+Quick looks with `jq`:
+
+```bash
+D=openshifthound-api.cluster.example.com-20261209T105200Z
+jq '.results[] | select(.complete|not)' $D/manifest.json         # anything incomplete?
+jq -r '.items[].metadata.name' $D/resources/security.openshift.io_securitycontextconstraints.json
+jq -r '.items[] | select(.metadata.annotations["openshift.io/scc"]=="privileged")
+       | "\(.metadata.namespace)/\(.metadata.name)"' $D/resources/core_pods.json   # pods admitted as privileged
+```
+
+**The output is sensitive.** It maps the cluster's weaknesses, and pod or build specs can contain plaintext environment variables. Files are created owner-readable only (`0600`). Store and share them accordingly; `.gitignore` already excludes output folders.
+
+---
+
+## 5. Troubleshooting
+
+| Message | Cause and fix |
+|---|---|
+| `no credentials found: run 'oc login' first...` | No kubeconfig and no token. Log in or pass `--server` + token. |
+| `the server rejected the credentials (401)` | Token expired or wrong cluster. `oc login` again or create a new token. |
+| `x509: certificate signed by unknown authority` | Pass `--certificate-authority`, or `--insecure-skip-tls-verify` in a lab. |
+| `--token requires --server` | Give both, or neither (to use kubeconfig). |
+| `not collected ... reason="not allowed to list cluster-wide"` | Your identity lacks `list` on that resource. Use `deploy/rbac.yaml` or a more privileged account. |
+| `not collected ... reason="API not served by this cluster"` | That feature isn't installed (e.g. no OLM). Expected; nothing to do. |
+| `some API groups could not be discovered` | An aggregated API (often metrics) is unhealthy. Other data is still collected. |
+| `continue token expired` | Increase `--page-size`. |

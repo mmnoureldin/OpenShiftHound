@@ -1,0 +1,72 @@
+# OpenShiftHound
+
+Attack-path analysis for Red Hat OpenShift, built for [BloodHound](https://github.com/SpecterOps/BloodHound) via OpenGraph.
+
+OpenShiftHound reads an OpenShift cluster's identities, permissions and workloads (RBAC, SecurityContextConstraints, users and groups, builds, operators, MachineConfigs, cloud credentials...) and will turn them into a graph that BloodHound can search for paths like *"which service accounts can become root on a node?"* or *"who can reach cluster-admin?"*.
+
+> **Status: early development.** The **collector** works (it reads the cluster and saves raw JSON). The **analyzer** that converts raw data into BloodHound OpenGraph JSON is the next milestone.
+
+## How it works
+
+```
+ ┌──────────────┐   HTTPS (read-only)   ┌───────────────┐   raw JSON   ┌────────────┐   OpenGraph JSON   ┌────────────┐
+ │  OpenShift   │ ────────────────────▶ │   collect     │ ───────────▶ │  analyze   │ ─────────────────▶ │ BloodHound │
+ │  API server  │                       │ (this release)│              │  (planned) │                    │     CE     │
+ └──────────────┘                       └───────────────┘              └────────────┘                    └────────────┘
+```
+
+1. **collect** talks to the OpenShift API over HTTPS (no `oc` needed), pages through each resource type and writes one JSON file per type plus a `manifest.json` describing the run.
+2. **analyze** (planned) resolves RBAC and SCC rules offline and writes OpenGraph nodes and edges.
+3. You upload the result to BloodHound CE and explore it.
+
+## Documentation
+
+| Guide | What's in it |
+|---|---|
+| [Installation](docs/INSTALL.md) | Prerequisites, building from source, cross-compiling, setting up a read-only service account |
+| [Usage](docs/USAGE.md) | Authentication options, `whoami`, `collect`, flags, output format, troubleshooting |
+
+## Quick start
+
+```bash
+git clone https://github.com/mmnoureldin/OpenShiftHound.git
+cd OpenShiftHound
+make tidy build              # needs Go 1.24+
+
+oc login https://api.cluster.example.com:6443
+./bin/openshifthound whoami  # who am I, and what can I read?
+./bin/openshifthound collect # writes ./openshifthound-<host>-<time>/
+```
+
+## Code layout (start reading here)
+
+The code is heavily commented as a Go learning guide and as a reference for the logic. Suggested reading order:
+
+| File | What it teaches |
+|---|---|
+| `internal/collector/targets.go` | What is collected and why each resource matters for attack paths |
+| `internal/auth/auth.go` | How the tool authenticates (flags → in-cluster → kubeconfig); Go packages, structs, errors |
+| `internal/identity/identity.go` | "Who am I" and "can I list X" checks; interfaces, imports, type assertions |
+| `internal/collector/discovery.go` | Asking the server which APIs exist; maps, embedding |
+| `internal/collector/collector.go` | Paging, streaming JSON to disk, metadata-only Secrets; goroutines, channels, defer |
+| `cmd/openshifthound/main.go` | CLI, flags, signal handling, output |
+| `*_test.go` | Table-driven tests and fake API clients |
+
+## Safety
+
+- Read-only: the collector only uses `get` and `list`, plus "self" review calls that any user may make.
+- Secret **values** are never downloaded; Secrets are read through the metadata API, and the `last-applied-configuration` annotation (which can contain values) is stripped.
+- Collected data still reveals the cluster's security posture, and pod specs can contain plaintext environment variables. Output files are created readable by the owner only; treat them as sensitive.
+- Every request carries the user agent `openshifthound/<version>`, so the run is visible in the OpenShift audit log.
+
+Only run it against clusters you are authorized to assess.
+
+## Roadmap
+
+- [x] Collector: auth chain, identity/access checks, discovery, paging, metadata-only Secrets
+- [ ] Analyzer: RBAC resolution (aggregation, wildcards, escalate/bind/impersonate)
+- [ ] Analyzer: SCC admission logic and node-escape edges
+- [ ] OpenGraph output + BloodHound custom node icons
+- [ ] Saved Cypher queries for common questions
+- [ ] Offline import of `oc get -o json` dumps
+- [ ] Container image for in-cluster runs

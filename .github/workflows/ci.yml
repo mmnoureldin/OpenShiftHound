@@ -1,0 +1,45 @@
+# Continuous integration: on every push and pull request, download
+# dependencies, check formatting, vet, test and build for all platforms.
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # Resolves indirect dependencies and writes go.sum if it is missing or
+      # stale. The updated go.sum is uploaded so it can be committed.
+      - name: go mod tidy
+        run: go mod tidy
+
+      - name: Upload go.sum
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-sum
+          path: |
+            go.mod
+            go.sum
+
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test -race ./...
+
+      - name: build all platforms
+        run: make release
