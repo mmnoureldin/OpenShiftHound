@@ -235,3 +235,14 @@ oc delete job openshifthound -n openshifthound
 
 The pod keeps running for one hour after collecting so you have time to copy the file. The data exists only inside the pod and is removed with it. Building with `--from-dir .` uploads your source folder, so don't run it from a folder that contains earlier collection output (`.dockerignore` excludes `openshifthound-*` folders and zips, but stay careful).
 
+---
+
+## 7. Validating detections (test lab)
+
+`deploy/lab/` contains deliberately insecure manifests, one per relationship
+OpenShiftHound detects (privileged pods, an over-broad secret reader, a
+cluster-admin binding, SCC `use`, impersonation, privileged builds, MachineConfig
+writers, and so on). Apply them to a **throwaway** cluster, collect, analyze,
+and confirm each expected edge appears. See `deploy/lab/README.md` for the
+file-to-edge map. Never apply them to a real cluster.
+

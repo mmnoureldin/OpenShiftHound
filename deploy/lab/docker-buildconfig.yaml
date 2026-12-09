@@ -1,0 +1,13 @@
+# VULNERABLE BY DESIGN: a Docker-strategy build runs as a privileged build pod.
+# Expected: SA (build starter) -CanTriggerBuild-> BuildConfig -CanEscapeToNode-> Node.
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata: { name: docker-build, namespace: osh-lab }
+spec:
+  source:
+    dockerfile: |
+      FROM registry.access.redhat.com/ubi9/ubi-minimal:latest
+      RUN echo lab
+  strategy:
+    type: Docker
+    dockerStrategy: {}

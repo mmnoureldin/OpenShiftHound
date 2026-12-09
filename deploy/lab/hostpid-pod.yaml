@@ -1,0 +1,14 @@
+# VULNERABLE BY DESIGN: hostPID shares the node's process namespace, a classic
+# container-escape primitive. Expected: Pod -CanEscapeToNode-> Node.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostpid-pod
+  namespace: osh-lab
+spec:
+  hostPID: true
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+      command: ["sleep", "infinity"]
+  restartPolicy: Never

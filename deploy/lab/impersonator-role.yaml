@@ -1,0 +1,20 @@
+# VULNERABLE BY DESIGN: lets a service account impersonate any user.
+# Expected: SA -CanImpersonate-> Users.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: impersonator, namespace: osh-lab }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: osh-lab-impersonate }
+rules:
+  - apiGroups: [""]
+    resources: ["users", "groups"]
+    verbs: ["impersonate"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: osh-lab-impersonate }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: osh-lab-impersonate }
+subjects:
+  - { kind: ServiceAccount, name: impersonator, namespace: osh-lab }

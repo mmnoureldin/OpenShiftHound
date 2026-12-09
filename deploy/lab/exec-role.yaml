@@ -1,0 +1,23 @@
+# VULNERABLE BY DESIGN: lets a service account exec into pods in the namespace.
+# Expected: SA -CanExec-> osh-lab.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: execer, namespace: osh-lab }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: osh-lab-exec, namespace: osh-lab }
+rules:
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: osh-lab-exec, namespace: osh-lab }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: osh-lab-exec }
+subjects:
+  - { kind: ServiceAccount, name: execer, namespace: osh-lab }

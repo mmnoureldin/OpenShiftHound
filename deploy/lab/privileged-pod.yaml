@@ -1,0 +1,15 @@
+# VULNERABLE BY DESIGN: a privileged container can escape to its node.
+# Expected: Pod -CanEscapeToNode-> Node.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: privileged-pod
+  namespace: osh-lab
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+      command: ["sleep", "infinity"]
+      securityContext:
+        privileged: true
+  restartPolicy: Never

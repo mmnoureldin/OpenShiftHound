@@ -68,6 +68,10 @@ The code is heavily commented as a Go learning guide and as a reference for the 
 
 Only run it against clusters you are authorized to assess.
 
+## License
+
+MIT — see [LICENSE](LICENSE). Run it only against clusters you are authorized to assess.
+
 ## Roadmap
 
 - [x] Collector: auth chain, identity/access checks, discovery, paging, metadata-only Secrets
@@ -79,4 +83,5 @@ Only run it against clusters you are authorized to assess.
 - [x] OpenGraph output + BloodHound custom node icons
 - [x] Saved Cypher queries for common questions
 - [ ] Offline import of `oc get -o json` dumps
-- [ ] Container image for in-cluster runs
+- [x] Container image for in-cluster runs
+- [x] Validation lab (`deploy/lab`) and release automation (goreleaser + ghcr.io)

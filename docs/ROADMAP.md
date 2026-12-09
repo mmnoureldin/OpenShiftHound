@@ -58,11 +58,11 @@ Status as of December 2026: the **collector** (Phase 0 included) is complete and
 - [x] Saved Cypher queries
 - [x] Sample dataset
 
-## Phase 6: Validation and release
+## Phase 6: Validation and release (done, bar on-cluster run)
 
-- [ ] Test lab manifests covering each relationship type
-- [ ] Integration tests on OpenShift Local (CI-runnable parts)
-- [ ] Tagged releases with binaries and a container image; v0.1.0
+- [x] Test lab manifests covering each relationship type (deploy/lab)
+- [x] End-to-end analyzer test over a sample dataset (CI); on-cluster run under "Needs your environment"
+- [x] Release automation: goreleaser binaries + ghcr.io image on tag (push a v0.1.0 tag to cut the first release)
 
 ## Needs your environment
 

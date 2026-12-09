@@ -1,0 +1,6 @@
+# Lab namespace. Everything else lives here. Throwaway clusters only.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: osh-lab
+  labels: { openshifthound-lab: "true" }
