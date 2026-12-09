@@ -22,8 +22,8 @@ import (
 func (b *Builder) rbac() {
 	b.virtualGroups()
 
-	ix := b.buildRBACIndex()
-	for _, gr := range ix.Grants() {
+	b.ix = b.buildRBACIndex()
+	for _, gr := range b.ix.Grants() {
 		b.emitGrant(gr)
 	}
 }

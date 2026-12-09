@@ -187,3 +187,64 @@ func TestRBACEdges(t *testing.T) {
 		}
 	}
 }
+
+func TestSCCEdges(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces":             {obj("", "ci", nil)},
+		"|serviceaccounts":        {obj("ci", "builder", nil)},
+		"|nodes":                  {obj("", "node-a", nil)},
+		"user.openshift.io|users": {obj("", "carol", nil)},
+		"security.openshift.io|securitycontextconstraints": {
+			obj("", "privileged", Object{
+				"allowPrivilegedContainer": true,
+				"users":                    []any{"system:serviceaccount:ci:builder"},
+				"groups":                   []any{"system:cluster-admins"},
+			}),
+			obj("", "restricted-v2", Object{"allowPrivilegedContainer": false}),
+		},
+		"|pods": {obj("ci", "priv-pod", Object{
+			"metadata": map[string]any{"name": "priv-pod", "namespace": "ci",
+				"annotations": map[string]any{"openshift.io/scc": "privileged"}},
+			"spec": map[string]any{"nodeName": "node-a", "serviceAccountName": "builder"},
+		})},
+		"rbac.authorization.k8s.io|clusterroles": {
+			obj("", "use-priv", Object{"rules": []any{
+				map[string]any{"apiGroups": []any{"security.openshift.io"}, "resources": []any{"securitycontextconstraints"},
+					"resourceNames": []any{"privileged"}, "verbs": []any{"use"}},
+			}}),
+		},
+		"rbac.authorization.k8s.io|clusterrolebindings": {
+			obj("", "b", Object{
+				"roleRef":  map[string]any{"kind": "ClusterRole", "name": "use-priv"},
+				"subjects": []any{map[string]any{"kind": "User", "name": "carol"}},
+			}),
+		},
+	})
+
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	have := map[string]bool{}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+
+	must := []string{
+		edgeKey(graph.ServiceAccountID("ci", "builder"), graph.SCCID("privileged"), graph.EdgeCanUseSCC),
+		edgeKey(graph.GroupID("system:cluster-admins"), graph.SCCID("privileged"), graph.EdgeCanUseSCC),
+		edgeKey(graph.UserID("carol"), graph.SCCID("privileged"), graph.EdgeCanUseSCC),
+		edgeKey(graph.SCCID("privileged"), graph.NodeID("node-a"), graph.EdgeCanEscapeToNode),
+		edgeKey(graph.PodID("ci", "priv-pod"), graph.NodeID("node-a"), graph.EdgeCanEscapeToNode),
+	}
+	for _, k := range must {
+		if !have[k] {
+			t.Errorf("missing edge %s", k)
+		}
+	}
+	// restricted-v2 is not dangerous: no escape edge from it.
+	if have[edgeKey(graph.SCCID("restricted-v2"), graph.NodeID("node-a"), graph.EdgeCanEscapeToNode)] {
+		t.Error("non-privileged SCC should not have a node-escape edge")
+	}
+}

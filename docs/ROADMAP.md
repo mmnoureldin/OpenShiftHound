@@ -37,11 +37,11 @@ Status as of December 2026: the **collector** (Phase 0 included) is complete and
 - [x] Effective permissions per subject, turned into permission edges
 - [x] Tests built from real cluster RBAC
 
-## Phase 3: SCC engine
+## Phase 3: SCC engine (done)
 
-- [ ] Who may use which SCC (SCC user/group lists and RBAC `use`)
-- [ ] SCC selection order (priority, then most restrictive)
-- [ ] Cross-check with `oc adm policy scc-subject-review` and pods' `openshift.io/scc` annotation
+- [x] Who may use which SCC (SCC user/group lists and RBAC `use`)
+- [x] SCC selection order (priority, then most restrictive)
+- [x] Cross-check with `oc adm policy scc-subject-review` and pods' `openshift.io/scc` annotation
 
 ## Phase 4: OpenShift-specific relationships
 

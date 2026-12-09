@@ -4,6 +4,7 @@ import (
 	"log/slog"
 
 	"github.com/mmnoureldin/OpenShiftHound/internal/graph"
+	"github.com/mmnoureldin/OpenShiftHound/internal/rbac"
 )
 
 // Builder carries the loaded collection and the graph being built across the
@@ -22,7 +23,8 @@ type Builder struct {
 	col *Collection
 	g   *graph.Graph
 	log *slog.Logger
-	inv *inventory // shared lookups (namespaces, SAs, secrets...) built once
+	inv *inventory  // shared lookups (namespaces, SAs, secrets...) built once
+	ix  *rbac.Index // the RBAC index, built in the rbac pass and reused by scc/openshift
 }
 
 // Analyze builds the full attack graph from a loaded collection.
