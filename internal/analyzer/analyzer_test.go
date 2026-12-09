@@ -128,3 +128,62 @@ func TestStructural(t *testing.T) {
 }
 
 func edgeKey(start, end, kind string) string { return start + " -" + kind + "-> " + end }
+
+func TestRBACEdges(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces":              {obj("", "ci", nil)},
+		"|serviceaccounts":         {obj("ci", "builder", nil)},
+		"user.openshift.io|users":  {obj("", "alice", nil), obj("", "bob", nil)},
+		"user.openshift.io|groups": {obj("", "devs", Object{"users": []any{"alice"}})},
+		"rbac.authorization.k8s.io|clusterroles": {
+			obj("", "secret-reader", Object{"rules": []any{
+				map[string]any{"apiGroups": []any{""}, "resources": []any{"secrets"}, "verbs": []any{"get"}},
+			}}),
+			obj("", "impersonator", Object{"rules": []any{
+				map[string]any{"apiGroups": []any{""}, "resources": []any{"users"}, "verbs": []any{"impersonate"}},
+			}}),
+		},
+		"rbac.authorization.k8s.io|clusterrolebindings": {
+			// group devs can read secrets cluster-wide
+			obj("", "b1", Object{
+				"roleRef":  map[string]any{"kind": "ClusterRole", "name": "secret-reader"},
+				"subjects": []any{map[string]any{"kind": "Group", "name": "devs"}},
+			}),
+			// alice can impersonate any user
+			obj("", "b2", Object{
+				"roleRef":  map[string]any{"kind": "ClusterRole", "name": "impersonator"},
+				"subjects": []any{map[string]any{"kind": "User", "name": "alice"}},
+			}),
+		},
+	})
+
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+
+	have := map[string]bool{}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+
+	must := []string{
+		// devs can read secrets in namespace ci (cluster-wide grant -> each ns)
+		edgeKey(graph.GroupID("devs"), graph.NamespaceID("ci"), graph.EdgeCanReadSecret),
+		// devs holds the role
+		edgeKey(graph.GroupID("devs"), graph.ClusterRoleID("secret-reader"), graph.EdgeHasRole),
+		// alice is a member of devs (so she inherits the secret read)
+		edgeKey(graph.UserID("alice"), graph.GroupID("devs"), graph.EdgeMemberOf),
+		// alice can impersonate bob (wildcard impersonate users)
+		edgeKey(graph.UserID("alice"), graph.UserID("bob"), graph.EdgeCanImpersonate),
+		// virtual group membership
+		edgeKey(graph.UserID("alice"), graph.GroupID("system:authenticated"), graph.EdgeMemberOf),
+		edgeKey(graph.ServiceAccountID("ci", "builder"), graph.GroupID("system:serviceaccounts"), graph.EdgeMemberOf),
+	}
+	for _, k := range must {
+		if !have[k] {
+			t.Errorf("missing edge %s", k)
+		}
+	}
+}

@@ -30,12 +30,12 @@ Status as of December 2026: the **collector** (Phase 0 included) is complete and
 - [x] OpenGraph JSON writer, checked against the OpenGraph schema in tests
 - [x] Structural nodes and edges: users, groups, service accounts, namespaces, pods, nodes, SCCs, roles, secrets; membership, "runs as", "in namespace"
 
-## Phase 2: RBAC engine
+## Phase 2: RBAC engine (done)
 
-- [ ] Rule matching identical to the API server (verbs, resources, subresources, `resourceNames`, wildcards)
-- [ ] Binding resolution, including built-in groups such as `system:authenticated`
-- [ ] Effective permissions per subject, turned into permission edges
-- [ ] Tests built from real cluster RBAC
+- [x] Rule matching identical to the API server (verbs, resources, subresources, `resourceNames`, wildcards)
+- [x] Binding resolution, including built-in groups such as `system:authenticated`
+- [x] Effective permissions per subject, turned into permission edges
+- [x] Tests built from real cluster RBAC
 
 ## Phase 3: SCC engine
 

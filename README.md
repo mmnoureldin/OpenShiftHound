@@ -54,6 +54,7 @@ The code is heavily commented as a Go learning guide and as a reference for the 
 | `internal/collector/discovery.go` | Asking the server which APIs exist; maps, embedding |
 | `internal/collector/collector.go` | Paging, streaming JSON to disk, metadata-only Secrets; goroutines, channels, defer |
 | `internal/graph/` | the attack-graph model and the BloodHound OpenGraph writer |
+| `internal/rbac/` | RBAC rule matching and binding resolution |
 | `internal/analyzer/` | turning collected data into nodes and edges, pass by pass |
 | `cmd/openshifthound/main.go` | CLI, flags, signal handling, output |
 | `*_test.go` | Table-driven tests and fake API clients |
@@ -72,7 +73,7 @@ Only run it against clusters you are authorized to assess.
 - [x] Collector: auth chain, identity/access checks, discovery, paging, metadata-only Secrets
 - [x] Collector hardening: filters, --zip, restart on expired page tokens, namespace fallback, container image
 - [x] Analyzer foundation: graph model, OpenGraph output, structural nodes/edges
-- [ ] Analyzer: RBAC resolution (aggregation, wildcards, escalate/bind/impersonate)
+- [x] Analyzer: RBAC resolution (wildcards, escalate/bind/impersonate, virtual groups)
 - [ ] Analyzer: SCC admission logic and node-escape edges
 - [ ] OpenGraph output + BloodHound custom node icons
 - [ ] Saved Cypher queries for common questions

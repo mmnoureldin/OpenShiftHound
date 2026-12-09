@@ -22,6 +22,7 @@ type Builder struct {
 	col *Collection
 	g   *graph.Graph
 	log *slog.Logger
+	inv *inventory // shared lookups (namespaces, SAs, secrets...) built once
 }
 
 // Analyze builds the full attack graph from a loaded collection.
@@ -29,7 +30,7 @@ func Analyze(col *Collection, log *slog.Logger) *graph.Graph {
 	if log == nil {
 		log = slog.Default()
 	}
-	b := &Builder{col: col, g: graph.New(), log: log}
+	b := &Builder{col: col, g: graph.New(), log: log, inv: buildInventory(col)}
 
 	b.structural() // Phase 1
 	b.rbac()       // Phase 2
