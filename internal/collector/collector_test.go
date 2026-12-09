@@ -120,7 +120,14 @@ func TestRunEndToEnd(t *testing.T) {
 		"allowPrivilegedContainer": true,
 	}}
 	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
-		map[schema.GroupVersionResource]string{sccGVR: "SecurityContextConstraintsList"}, scc)
+		map[schema.GroupVersionResource]string{sccGVR: "SecurityContextConstraintsList"})
+	// We Create through the client instead of passing scc to the constructor:
+	// the constructor GUESSES the resource name from the Kind and would file
+	// it under "securitycontextconstraintses" (naive English plural), so our
+	// List on "securitycontextconstraints" would find nothing.
+	if _, err := dyn.Resource(sccGVR).Create(context.Background(), scc, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
 
 	// --- fake metadata client holding one Secret (metadata only) -----------
 	scheme := metadatafake.NewTestScheme()
