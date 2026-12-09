@@ -43,14 +43,14 @@ Status as of December 2026: the **collector** (Phase 0 included) is complete and
 - [x] SCC selection order (priority, then most restrictive)
 - [x] Cross-check with `oc adm policy scc-subject-review` and pods' `openshift.io/scc` annotation
 
-## Phase 4: OpenShift-specific relationships
+## Phase 4: OpenShift-specific relationships (done)
 
-- [ ] Build strategies and image stream permissions
-- [ ] Operator installation through OLM
-- [ ] MachineConfigs and admission webhooks
-- [ ] Identity provider to Identity to User mapping; project self-provisioning
-- [ ] CredentialsRequests to cloud identities (links to AzureHound / AWSHound data)
-- [ ] Tier Zero marking
+- [x] Build strategies and image stream permissions
+- [x] Operator installation through OLM
+- [x] MachineConfigs and admission webhooks
+- [x] Identity provider to Identity to User mapping; project self-provisioning
+- [x] CredentialsRequests to cloud identities (links to AzureHound / AWSHound data)
+- [x] Tier Zero marking
 
 ## Phase 5: BloodHound integration
 

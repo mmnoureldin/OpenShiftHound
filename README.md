@@ -74,7 +74,8 @@ Only run it against clusters you are authorized to assess.
 - [x] Collector hardening: filters, --zip, restart on expired page tokens, namespace fallback, container image
 - [x] Analyzer foundation: graph model, OpenGraph output, structural nodes/edges
 - [x] Analyzer: RBAC resolution (wildcards, escalate/bind/impersonate, virtual groups)
-- [ ] Analyzer: SCC admission logic and node-escape edges
+- [x] Analyzer: SCC usage and node-escape edges
+- [x] Analyzer: OpenShift paths (builds, images, OLM, MachineConfigs, webhooks, cloud creds) and Tier Zero
 - [ ] OpenGraph output + BloodHound custom node icons
 - [ ] Saved Cypher queries for common questions
 - [ ] Offline import of `oc get -o json` dumps

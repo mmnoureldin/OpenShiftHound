@@ -248,3 +248,84 @@ func TestSCCEdges(t *testing.T) {
 		t.Error("non-privileged SCC should not have a node-escape edge")
 	}
 }
+
+func TestOpenShiftAndTierZero(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces":             {obj("", "ci", nil), obj("", "openshift-x", nil)},
+		"|serviceaccounts":        {obj("ci", "builder", nil)},
+		"|nodes":                  {obj("", "node-a", nil)},
+		"user.openshift.io|users": {obj("", "dave", nil)},
+		"build.openshift.io|buildconfigs": {
+			obj("ci", "app", Object{"spec": map[string]any{"strategy": map[string]any{"type": "Docker"}}}),
+		},
+		"machineconfiguration.openshift.io|machineconfigs": {obj("", "99-custom", nil)},
+		"cloudcredential.openshift.io|credentialsrequests": {
+			obj("openshift-cloud", "aws-ebs", Object{"spec": map[string]any{
+				"secretRef": map[string]any{"namespace": "openshift-x", "name": "aws-creds"}}}),
+		},
+		"rbac.authorization.k8s.io|clusterroles": {
+			obj("", "superpowers", Object{"rules": []any{
+				map[string]any{"apiGroups": []any{"*"}, "resources": []any{"*"}, "verbs": []any{"*"}},
+			}}),
+			obj("", "build-starter", Object{"rules": []any{
+				map[string]any{"apiGroups": []any{"build.openshift.io"}, "resources": []any{"builds"}, "verbs": []any{"create"}},
+			}}),
+			obj("", "mc-writer", Object{"rules": []any{
+				map[string]any{"apiGroups": []any{"machineconfiguration.openshift.io"}, "resources": []any{"machineconfigs"}, "verbs": []any{"update"}},
+			}}),
+		},
+		"rbac.authorization.k8s.io|rolebindings": {
+			obj("ci", "rb", Object{
+				"metadata": map[string]any{"name": "rb", "namespace": "ci"},
+				"roleRef":  map[string]any{"kind": "ClusterRole", "name": "build-starter"},
+				"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "builder"}},
+			}),
+		},
+		"rbac.authorization.k8s.io|clusterrolebindings": {
+			obj("", "crb", Object{
+				"roleRef":  map[string]any{"kind": "ClusterRole", "name": "mc-writer"},
+				"subjects": []any{map[string]any{"kind": "User", "name": "dave"}},
+			}),
+		},
+	})
+
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	have := map[string]bool{}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+	must := []string{
+		edgeKey(graph.ServiceAccountID("ci", "builder"), graph.BuildConfigID("ci", "app"), graph.EdgeCanTriggerBuild),
+		edgeKey(graph.BuildConfigID("ci", "app"), graph.NodeID("node-a"), graph.EdgeCanEscapeToNode),
+		edgeKey(graph.UserID("dave"), graph.NodeID("node-a"), graph.EdgeCanWriteNodeConfig),
+		edgeKey(graph.SecretID("openshift-x", "aws-creds"), graph.CloudIdentityID("aws-ebs"), graph.EdgeCanMintCloudCred),
+	}
+	for _, k := range must {
+		if !have[k] {
+			t.Errorf("missing edge %s", k)
+		}
+	}
+
+	// Tier zero tags.
+	tz := map[string]bool{}
+	for _, n := range g.Nodes() {
+		if n.Properties[graph.TierZeroProperty] == graph.TierZeroValue {
+			tz[n.ID] = true
+		}
+	}
+	for _, id := range []string{
+		graph.ClusterRoleID("cluster-admin"),
+		graph.ClusterRoleID("superpowers"),
+		graph.GroupID("system:masters"),
+		graph.NodeID("node-a"),
+		graph.CloudIdentityID("aws-ebs"),
+	} {
+		if !tz[id] {
+			t.Errorf("%s should be Tier Zero", id)
+		}
+	}
+}
