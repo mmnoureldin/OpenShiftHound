@@ -8,7 +8,9 @@ import "github.com/mmnoureldin/OpenShiftHound/internal/graph"
 // the headline question. This pass runs last, after every node exists.
 func (b *Builder) tierZero() {
 	// cluster-admin and any ClusterRole that is cluster-admin-equivalent
-	// (full * / * / * rule).
+	// (full * / * / * rule). Ensure the node exists first: escalate/bind edges
+	// point at it even on clusters where we didn't collect the role itself.
+	b.g.AddNode(graph.ClusterRoleID("cluster-admin"), graph.KindClusterRole, "cluster-admin", nil)
 	b.g.MarkTierZero(graph.ClusterRoleID("cluster-admin"))
 	for _, o := range b.col.Get("rbac.authorization.k8s.io", "clusterroles") {
 		if clusterRoleIsAdmin(o) {
