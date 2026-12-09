@@ -1,0 +1,19 @@
+{
+"group": "",
+"version": "v1",
+"resource": "nodes",
+"kind": "nodes",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "worker-0"
+}
+},
+{
+"metadata": {
+"name": "worker-1"
+}
+}
+]
+}

@@ -1,0 +1,19 @@
+{
+"group": "project.openshift.io",
+"version": "v1",
+"resource": "projects",
+"kind": "projects",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "ci"
+}
+},
+{
+"metadata": {
+"name": "prod"
+}
+}
+]
+}

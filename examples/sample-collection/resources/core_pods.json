@@ -1,0 +1,51 @@
+{
+"group": "",
+"version": "v1",
+"resource": "pods",
+"kind": "pods",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "build-run",
+"namespace": "ci",
+"annotations": {
+"openshift.io/scc": "privileged"
+}
+},
+"spec": {
+"serviceAccountName": "builder",
+"nodeName": "worker-0",
+"hostPID": true,
+"containers": [
+{
+"name": "c",
+"securityContext": {
+"privileged": true
+}
+}
+]
+}
+},
+{
+"metadata": {
+"name": "web",
+"namespace": "prod",
+"annotations": {
+"openshift.io/scc": "restricted-v2"
+}
+},
+"spec": {
+"serviceAccountName": "deployer",
+"nodeName": "worker-1",
+"volumes": [
+{
+"secret": {
+"secretName": "deployer-token"
+}
+}
+]
+}
+}
+]
+}

@@ -1,0 +1,8 @@
+{
+"group": "rbac.authorization.k8s.io",
+"version": "v1",
+"resource": "roles",
+"kind": "roles",
+"namespaced": true,
+"items": []
+}

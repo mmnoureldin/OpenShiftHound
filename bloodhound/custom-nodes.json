@@ -1,0 +1,22 @@
+{
+  "_comment": "Icon and colour for each OpenShiftHound node kind, so the graph is readable in BloodHound. Consumed by register-custom-nodes.sh. Icon names are Font Awesome 5 solid icons.",
+  "custom_types": {
+    "OSHUser":           { "icon": { "type": "font-awesome", "name": "user",            "color": "#1F8FFF" } },
+    "OSHGroup":          { "icon": { "type": "font-awesome", "name": "users",           "color": "#2F80ED" } },
+    "OSHServiceAccount": { "icon": { "type": "font-awesome", "name": "robot",           "color": "#8E44AD" } },
+    "OSHIdentity":       { "icon": { "type": "font-awesome", "name": "id-badge",        "color": "#5DADE2" } },
+    "OSHNamespace":      { "icon": { "type": "font-awesome", "name": "layer-group",     "color": "#7F8C8D" } },
+    "OSHPod":            { "icon": { "type": "font-awesome", "name": "cube",            "color": "#27AE60" } },
+    "OSHNode":           { "icon": { "type": "font-awesome", "name": "server",          "color": "#C0392B" } },
+    "OSHSCC":            { "icon": { "type": "font-awesome", "name": "shield-alt",      "color": "#E67E22" } },
+    "OSHClusterRole":    { "icon": { "type": "font-awesome", "name": "key",             "color": "#D4AC0D" } },
+    "OSHRole":           { "icon": { "type": "font-awesome", "name": "key",             "color": "#F1C40F" } },
+    "OSHSecret":         { "icon": { "type": "font-awesome", "name": "user-secret",     "color": "#16A085" } },
+    "OSHBuildConfig":    { "icon": { "type": "font-awesome", "name": "hammer",          "color": "#E74C3C" } },
+    "OSHImageStream":    { "icon": { "type": "font-awesome", "name": "box-open",        "color": "#9B59B6" } },
+    "OSHRoute":          { "icon": { "type": "font-awesome", "name": "route",           "color": "#3498DB" } },
+    "OSHOperator":       { "icon": { "type": "font-awesome", "name": "cogs",            "color": "#E84393" } },
+    "OSHMachineConfig":  { "icon": { "type": "font-awesome", "name": "microchip",       "color": "#CB4335" } },
+    "OSHCloudIdentity":  { "icon": { "type": "font-awesome", "name": "cloud",           "color": "#F39C12" } }
+  }
+}

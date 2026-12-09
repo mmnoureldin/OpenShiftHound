@@ -1,0 +1,144 @@
+{
+  "manifestVersion": 1,
+  "tool": "openshifthound",
+  "toolVersion": "sample",
+  "server": "https://api.sample.example.com:6443",
+  "authSource": "sample",
+  "identity": {
+    "username": "system:admin",
+    "groups": [
+      "system:masters"
+    ],
+    "method": "sample"
+  },
+  "results": [
+    {
+      "group": "",
+      "resource": "namespaces",
+      "kind": "namespaces",
+      "file": "resources/core_namespaces.json",
+      "count": 2,
+      "complete": true
+    },
+    {
+      "group": "project.openshift.io",
+      "resource": "projects",
+      "kind": "projects",
+      "file": "resources/project.openshift.io_projects.json",
+      "count": 2,
+      "complete": true
+    },
+    {
+      "group": "",
+      "resource": "nodes",
+      "kind": "nodes",
+      "file": "resources/core_nodes.json",
+      "count": 2,
+      "complete": true
+    },
+    {
+      "group": "",
+      "resource": "serviceaccounts",
+      "kind": "serviceaccounts",
+      "file": "resources/core_serviceaccounts.json",
+      "count": 3,
+      "complete": true
+    },
+    {
+      "group": "user.openshift.io",
+      "resource": "users",
+      "kind": "users",
+      "file": "resources/user.openshift.io_users.json",
+      "count": 2,
+      "complete": true
+    },
+    {
+      "group": "user.openshift.io",
+      "resource": "groups",
+      "kind": "groups",
+      "file": "resources/user.openshift.io_groups.json",
+      "count": 1,
+      "complete": true
+    },
+    {
+      "group": "user.openshift.io",
+      "resource": "identities",
+      "kind": "identities",
+      "file": "resources/user.openshift.io_identities.json",
+      "count": 1,
+      "complete": true
+    },
+    {
+      "group": "security.openshift.io",
+      "resource": "securitycontextconstraints",
+      "kind": "securitycontextconstraints",
+      "file": "resources/security.openshift.io_securitycontextconstraints.json",
+      "count": 2,
+      "complete": true
+    },
+    {
+      "group": "",
+      "resource": "pods",
+      "kind": "pods",
+      "file": "resources/core_pods.json",
+      "count": 2,
+      "complete": true
+    },
+    {
+      "group": "",
+      "resource": "secrets",
+      "kind": "secrets",
+      "file": "resources/core_secrets.json",
+      "count": 2,
+      "complete": true
+    },
+    {
+      "group": "rbac.authorization.k8s.io",
+      "resource": "clusterroles",
+      "kind": "clusterroles",
+      "file": "resources/rbac.authorization.k8s.io_clusterroles.json",
+      "count": 3,
+      "complete": true
+    },
+    {
+      "group": "rbac.authorization.k8s.io",
+      "resource": "clusterrolebindings",
+      "kind": "clusterrolebindings",
+      "file": "resources/rbac.authorization.k8s.io_clusterrolebindings.json",
+      "count": 2,
+      "complete": true
+    },
+    {
+      "group": "rbac.authorization.k8s.io",
+      "resource": "roles",
+      "kind": "roles",
+      "file": "resources/rbac.authorization.k8s.io_roles.json",
+      "count": 0,
+      "complete": true
+    },
+    {
+      "group": "rbac.authorization.k8s.io",
+      "resource": "rolebindings",
+      "kind": "rolebindings",
+      "file": "resources/rbac.authorization.k8s.io_rolebindings.json",
+      "count": 1,
+      "complete": true
+    },
+    {
+      "group": "build.openshift.io",
+      "resource": "buildconfigs",
+      "kind": "buildconfigs",
+      "file": "resources/build.openshift.io_buildconfigs.json",
+      "count": 1,
+      "complete": true
+    },
+    {
+      "group": "cloudcredential.openshift.io",
+      "resource": "credentialsrequests",
+      "kind": "credentialsrequests",
+      "file": "resources/cloudcredential.openshift.io_credentialsrequests.json",
+      "count": 1,
+      "complete": true
+    }
+  ]
+}

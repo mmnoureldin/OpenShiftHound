@@ -1,0 +1,19 @@
+{
+"group": "user.openshift.io",
+"version": "v1",
+"resource": "identities",
+"kind": "identities",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "htpasswd:alice"
+},
+"providerName": "htpasswd",
+"providerUserName": "alice",
+"user": {
+"name": "alice"
+}
+}
+]
+}

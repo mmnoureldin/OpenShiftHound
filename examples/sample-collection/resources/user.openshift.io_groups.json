@@ -1,0 +1,17 @@
+{
+"group": "user.openshift.io",
+"version": "v1",
+"resource": "groups",
+"kind": "groups",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "dev-leads"
+},
+"users": [
+"alice"
+]
+}
+]
+}

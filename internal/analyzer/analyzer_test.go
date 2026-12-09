@@ -329,3 +329,54 @@ func TestOpenShiftAndTierZero(t *testing.T) {
 		}
 	}
 }
+
+// TestSampleCollection analyzes the bundled example dataset end to end and
+// checks the two deliberate attack paths it contains. It also doubles as a
+// guard that the committed sample stays loadable.
+func TestSampleCollection(t *testing.T) {
+	dir := "../../examples/sample-collection"
+	if _, err := os.Stat(filepath.Join(dir, "manifest.json")); err != nil {
+		t.Skip("sample collection not found; run from the repo tree")
+	}
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+
+	if len(g.Nodes()) == 0 || len(g.Edges()) == 0 {
+		t.Fatal("sample produced an empty graph")
+	}
+
+	have := map[string]bool{}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+	// Path 1: alice -> dev-leads -> cluster-admin (Tier Zero).
+	for _, k := range []string{
+		edgeKey(graph.UserID("alice"), graph.GroupID("dev-leads"), graph.EdgeMemberOf),
+		edgeKey(graph.GroupID("dev-leads"), graph.ClusterRoleID("cluster-admin"), graph.EdgeHasRole),
+	} {
+		if !have[k] {
+			t.Errorf("sample missing edge %s", k)
+		}
+	}
+	// Path 2: ci/builder -> privileged SCC -> worker node.
+	if !have[edgeKey(graph.ServiceAccountID("ci", "builder"), graph.SCCID("privileged"), graph.EdgeCanUseSCC)] {
+		t.Error("sample: builder should be able to use the privileged SCC")
+	}
+	if !have[edgeKey(graph.SCCID("privileged"), graph.NodeID("worker-0"), graph.EdgeCanEscapeToNode)] {
+		t.Error("sample: privileged SCC should reach a node")
+	}
+
+	// cluster-admin must be Tier Zero.
+	var adminTZ bool
+	for _, n := range g.Nodes() {
+		if n.ID == graph.ClusterRoleID("cluster-admin") && n.Properties[graph.TierZeroProperty] == graph.TierZeroValue {
+			adminTZ = true
+		}
+	}
+	if !adminTZ {
+		t.Error("sample: cluster-admin should be Tier Zero")
+	}
+}

@@ -52,11 +52,11 @@ Status as of December 2026: the **collector** (Phase 0 included) is complete and
 - [x] CredentialsRequests to cloud identities (links to AzureHound / AWSHound data)
 - [x] Tier Zero marking
 
-## Phase 5: BloodHound integration
+## Phase 5: BloodHound integration (done)
 
-- [ ] Custom node icons and colours
-- [ ] Saved Cypher queries
-- [ ] Sample dataset
+- [x] Custom node icons and colours
+- [x] Saved Cypher queries
+- [x] Sample dataset
 
 ## Phase 6: Validation and release
 

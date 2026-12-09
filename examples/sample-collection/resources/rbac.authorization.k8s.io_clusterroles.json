@@ -1,0 +1,64 @@
+{
+"group": "rbac.authorization.k8s.io",
+"version": "v1",
+"resource": "clusterroles",
+"kind": "clusterroles",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "cluster-admin"
+},
+"rules": [
+{
+"apiGroups": [
+"*"
+],
+"resources": [
+"*"
+],
+"verbs": [
+"*"
+]
+}
+]
+},
+{
+"metadata": {
+"name": "secret-reader"
+},
+"rules": [
+{
+"apiGroups": [
+""
+],
+"resources": [
+"secrets"
+],
+"verbs": [
+"get",
+"list"
+]
+}
+]
+},
+{
+"metadata": {
+"name": "builder-run"
+},
+"rules": [
+{
+"apiGroups": [
+"build.openshift.io"
+],
+"resources": [
+"builds"
+],
+"verbs": [
+"create"
+]
+}
+]
+}
+]
+}

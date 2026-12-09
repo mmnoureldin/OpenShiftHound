@@ -76,7 +76,7 @@ Only run it against clusters you are authorized to assess.
 - [x] Analyzer: RBAC resolution (wildcards, escalate/bind/impersonate, virtual groups)
 - [x] Analyzer: SCC usage and node-escape edges
 - [x] Analyzer: OpenShift paths (builds, images, OLM, MachineConfigs, webhooks, cloud creds) and Tier Zero
-- [ ] OpenGraph output + BloodHound custom node icons
-- [ ] Saved Cypher queries for common questions
+- [x] OpenGraph output + BloodHound custom node icons
+- [x] Saved Cypher queries for common questions
 - [ ] Offline import of `oc get -o json` dumps
 - [ ] Container image for in-cluster runs

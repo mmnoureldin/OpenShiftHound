@@ -1,0 +1,26 @@
+{
+"group": "rbac.authorization.k8s.io",
+"version": "v1",
+"resource": "rolebindings",
+"kind": "rolebindings",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "ci-build",
+"namespace": "ci"
+},
+"roleRef": {
+"kind": "ClusterRole",
+"name": "builder-run"
+},
+"subjects": [
+{
+"kind": "ServiceAccount",
+"name": "default",
+"namespace": "ci"
+}
+]
+}
+]
+}

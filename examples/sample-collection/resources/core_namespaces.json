@@ -1,0 +1,19 @@
+{
+"group": "",
+"version": "v1",
+"resource": "namespaces",
+"kind": "namespaces",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "ci"
+}
+},
+{
+"metadata": {
+"name": "prod"
+}
+}
+]
+}

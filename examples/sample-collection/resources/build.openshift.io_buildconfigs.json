@@ -1,0 +1,20 @@
+{
+"group": "build.openshift.io",
+"version": "v1",
+"resource": "buildconfigs",
+"kind": "buildconfigs",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "app",
+"namespace": "ci"
+},
+"spec": {
+"strategy": {
+"type": "Docker"
+}
+}
+}
+]
+}

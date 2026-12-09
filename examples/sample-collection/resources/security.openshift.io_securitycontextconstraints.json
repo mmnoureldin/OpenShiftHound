@@ -1,0 +1,30 @@
+{
+"group": "security.openshift.io",
+"version": "v1",
+"resource": "securitycontextconstraints",
+"kind": "securitycontextconstraints",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "privileged"
+},
+"allowPrivilegedContainer": true,
+"allowHostPID": true,
+"users": [
+"system:serviceaccount:ci:builder"
+],
+"groups": []
+},
+{
+"metadata": {
+"name": "restricted-v2"
+},
+"allowPrivilegedContainer": false,
+"users": [],
+"groups": [
+"system:authenticated"
+]
+}
+]
+}

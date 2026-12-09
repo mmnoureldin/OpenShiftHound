@@ -1,0 +1,28 @@
+{
+"group": "user.openshift.io",
+"version": "v1",
+"resource": "users",
+"kind": "users",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "alice"
+},
+"identities": [
+"htpasswd:alice"
+],
+"groups": [
+"dev-leads"
+]
+},
+{
+"metadata": {
+"name": "bob"
+},
+"identities": [
+"htpasswd:bob"
+]
+}
+]
+}

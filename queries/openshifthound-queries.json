@@ -1,0 +1,62 @@
+[
+  {
+    "name": "OSH: Tier Zero nodes",
+    "description": "The crown jewels — cluster-admin, admin-equivalent roles, nodes, system:masters, cloud identities.",
+    "query": "MATCH (n:OSHBase) WHERE n.system_tags CONTAINS 'admin_tier_0' RETURN n"
+  },
+  {
+    "name": "OSH: Shortest paths from any user to Tier Zero",
+    "description": "How a human user could reach total control, following any attack edge.",
+    "query": "MATCH p=shortestPath((u:OSHUser)-[*1..8]->(t)) WHERE t.system_tags CONTAINS 'admin_tier_0' AND u <> t RETURN p LIMIT 200"
+  },
+  {
+    "name": "OSH: Shortest paths from any service account to Tier Zero",
+    "description": "The same, starting from workload identities — the usual foothold after a pod compromise.",
+    "query": "MATCH p=shortestPath((s:OSHServiceAccount)-[*1..8]->(t)) WHERE t.system_tags CONTAINS 'admin_tier_0' AND s <> t RETURN p LIMIT 200"
+  },
+  {
+    "name": "OSH: What can every authenticated user reach that is Tier Zero",
+    "description": "Paths from system:authenticated (i.e. ANY logged-in user) to the crown jewels. These are the worst findings.",
+    "query": "MATCH p=shortestPath((g:OSHGroup {name:'system:authenticated'})-[*1..8]->(t)) WHERE t.system_tags CONTAINS 'admin_tier_0' RETURN p LIMIT 200"
+  },
+  {
+    "name": "OSH: Who can escape to a node (via SCC)",
+    "description": "Principals who can run a pod under a node-escaping SCC, reaching a cluster node.",
+    "query": "MATCH p=(s)-[:OSHCanUseSCC]->(scc:OSHSCC)-[:OSHCanEscapeToNode]->(n:OSHNode) RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH: Pods that can escape to their node",
+    "description": "Running pods that are privileged or ran under a dangerous SCC.",
+    "query": "MATCH p=(:OSHPod)-[:OSHCanEscapeToNode]->(:OSHNode) RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH: Who can use a privileged SCC",
+    "description": "Direct CanUseSCC edges to SCCs flagged as node-escaping.",
+    "query": "MATCH p=(s)-[:OSHCanUseSCC]->(scc:OSHSCC) WHERE scc.nodeescape = true RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH: Who can read secrets (token theft surface)",
+    "description": "CanReadSecret edges; secrets that are SA tokens lead on to those service accounts.",
+    "query": "MATCH p=(s)-[:OSHCanReadSecret]->(x) RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH: Paths to a cloud identity",
+    "description": "How the cluster graph bridges into the cloud account (continue with AzureHound/AWSHound).",
+    "query": "MATCH p=shortestPath((s)-[*1..8]->(c:OSHCloudIdentity)) RETURN p LIMIT 200"
+  },
+  {
+    "name": "OSH: Who can write node configuration (root on nodes)",
+    "description": "CanWriteNodeConfig via MachineConfig edits.",
+    "query": "MATCH p=(s)-[:OSHCanWriteNodeConfig]->(:OSHNode) RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH: Who can install operators",
+    "description": "OLM Subscription/OperatorGroup creation — usually a route to a cluster-admin operator SA.",
+    "query": "MATCH p=(s)-[:OSHCanInstallOperator]->(:OSHNamespace) RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH: Who can trigger privileged builds",
+    "description": "Docker/Custom strategy builds run as privileged build pods.",
+    "query": "MATCH p=(s)-[:OSHCanTriggerBuild]->(:OSHBuildConfig)-[:OSHCanEscapeToNode]->(:OSHNode) RETURN p LIMIT 500"
+  }
+]

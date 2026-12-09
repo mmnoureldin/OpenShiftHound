@@ -1,0 +1,39 @@
+{
+"group": "rbac.authorization.k8s.io",
+"version": "v1",
+"resource": "clusterrolebindings",
+"kind": "clusterrolebindings",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "dev-leads-admin"
+},
+"roleRef": {
+"kind": "ClusterRole",
+"name": "cluster-admin"
+},
+"subjects": [
+{
+"kind": "Group",
+"name": "dev-leads"
+}
+]
+},
+{
+"metadata": {
+"name": "authenticated-readers"
+},
+"roleRef": {
+"kind": "ClusterRole",
+"name": "secret-reader"
+},
+"subjects": [
+{
+"kind": "Group",
+"name": "system:authenticated"
+}
+]
+}
+]
+}
