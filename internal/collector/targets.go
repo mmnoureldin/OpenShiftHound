@@ -8,6 +8,8 @@
 // resource matters for attack paths. It is the best place to start reading.
 package collector
 
+import "fmt"
+
 // Target is one resource type to collect, identified by API group + resource.
 //
 // We deliberately do NOT hard-code the API version (v1, v1beta1...). The
@@ -62,6 +64,9 @@ var DefaultTargets = []Target{
 	{Group: "", Resource: "serviceaccounts", Why: "workload identities"},
 	{Group: "", Resource: "nodes", Why: "node inventory (escape targets)"},
 	{Group: "", Resource: "secrets", MetadataOnly: true, Why: "which secrets exist (SA tokens, pull secrets) - names only, never values"},
+	{Group: "", Resource: "configmaps", MetadataOnly: true, Why: "which configmaps exist and who mounts them - names only, never contents"},
+	{Group: "", Resource: "services", Why: "in-cluster network endpoints in front of workloads"},
+	{Group: "networking.k8s.io", Resource: "networkpolicies", Why: "network isolation between namespaces/pods"},
 	{Group: "apps", Resource: "deployments", Why: "workload templates (who can modify => code exec)"},
 	{Group: "apps", Resource: "daemonsets", Why: "workloads on every node"},
 	{Group: "apps", Resource: "statefulsets", Why: "workload templates"},
@@ -114,4 +119,58 @@ var SecretTypes = []string{
 	"kubernetes.io/ssh-auth",
 	"bootstrap.kubernetes.io/token",
 	"Opaque",
+}
+
+// FilterTargets applies the --only and --exclude flags.
+//
+// Names are written like `oc get` accepts them: "pods" for the core group, or
+// "resource.group" such as "securitycontextconstraints.security.openshift.io".
+// An empty "only" list means "everything". Unknown names are an error, so a
+// typo doesn't silently collect less than you expect.
+//
+// It returns the targets to keep and the ones that were filtered out.
+func FilterTargets(targets []Target, only, exclude []string) (kept []Target, dropped []Target, err error) {
+	known := make(map[string]bool, len(targets))
+	for _, t := range targets {
+		known[TargetName(t)] = true
+	}
+	// toSet validates the names and turns the list into a set.
+	// GO NOTE: map[string]bool is the usual way to write a "set" in Go.
+	toSet := func(names []string, flag string) (map[string]bool, error) {
+		set := make(map[string]bool, len(names))
+		for _, n := range names {
+			if !known[n] {
+				return nil, fmt.Errorf("%s: unknown resource %q (run with --list-targets to see valid names)", flag, n)
+			}
+			set[n] = true
+		}
+		return set, nil
+	}
+	onlySet, err := toSet(only, "--only")
+	if err != nil {
+		return nil, nil, err
+	}
+	excludeSet, err := toSet(exclude, "--exclude")
+	if err != nil {
+		return nil, nil, err
+	}
+
+	for _, t := range targets {
+		name := TargetName(t)
+		if (len(onlySet) > 0 && !onlySet[name]) || excludeSet[name] {
+			dropped = append(dropped, t)
+			continue
+		}
+		kept = append(kept, t)
+	}
+	return kept, dropped, nil
+}
+
+// TargetName is the user-facing name of a target: "pods" or
+// "securitycontextconstraints.security.openshift.io".
+func TargetName(t Target) string {
+	if t.Group == "" {
+		return t.Resource
+	}
+	return t.Resource + "." + t.Group
 }

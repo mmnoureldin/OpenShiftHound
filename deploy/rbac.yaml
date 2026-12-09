@@ -33,7 +33,14 @@ metadata:
 rules:
   # Core: everything we read except secrets (separate rule below).
   - apiGroups: [""]
-    resources: ["namespaces", "pods", "serviceaccounts", "nodes"]
+    resources: ["namespaces", "pods", "serviceaccounts", "nodes", "services"]
+    verbs: ["get", "list"]
+  # ConfigMaps: names/annotations only are collected (same caveat as secrets).
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
     verbs: ["get", "list"]
   # Secrets: names/annotations only are collected (see note above).
   - apiGroups: [""]

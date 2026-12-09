@@ -8,7 +8,7 @@ Status as of December 2026: the **collector** is complete and CI passes. It has 
 - Authentication: `--server` + token (or `OPENSHIFTHOUND_TOKEN`), then in-cluster service account, then kubeconfig
 - Identity check (SelfSubjectReview) and per-resource access check (SelfSubjectAccessReview)
 - API discovery; missing APIs recorded instead of failing
-- 37 resource types, paged and streamed to disk, collected in parallel
+- 40 resource types, paged and streamed to disk, collected in parallel
 - Secrets collected as metadata only; `managedFields` and last-applied annotation stripped
 - `manifest.json` describing identity, access, gaps and per-resource completeness
 - Read-only RBAC manifest, Makefile, CI, install and usage guides
@@ -17,11 +17,11 @@ Status as of December 2026: the **collector** is complete and CI passes. It has 
 
 - [ ] Run against OpenShift Local (CRC) and fix issues
 - [ ] Commit `go.sum`
-- [ ] `--only` / `--exclude` resource filters
-- [ ] Zipped output (`--zip`)
-- [ ] Restart a resource automatically when its continue token expires
+- [x] `--only` / `--exclude` resource filters
+- [x] Zipped output (`--zip`)
+- [x] Restart a resource automatically when its continue token expires
 - [ ] Per-namespace fallback for identities that can't list cluster-wide
-- [ ] Add Services, NetworkPolicies and ConfigMap metadata
+- [x] Add Services, NetworkPolicies and ConfigMap metadata
 
 ## Phase 1: Analyzer foundation
 

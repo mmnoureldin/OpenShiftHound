@@ -5,6 +5,7 @@ package collector
 // CI and on any laptop with `go test ./...`.
 
 import (
+	"archive/zip"
 	"context"
 	"encoding/json"
 	"os"
@@ -144,7 +145,11 @@ func TestRunEndToEnd(t *testing.T) {
 			},
 		},
 	}
-	meta := metadatafake.NewSimpleMetadataClient(scheme, secret)
+	configMap := &metav1.PartialObjectMetadata{
+		TypeMeta:   metav1.TypeMeta{APIVersion: "v1", Kind: "ConfigMap"},
+		ObjectMeta: metav1.ObjectMeta{Name: "app-config", Namespace: "ci", UID: "uid-2"},
+	}
+	meta := metadatafake.NewSimpleMetadataClient(scheme, secret, configMap)
 
 	// --- run ----------------------------------------------------------------
 	dir := t.TempDir()
@@ -152,6 +157,7 @@ func TestRunEndToEnd(t *testing.T) {
 	results := c.Run(context.Background(), []ResolvedTarget{
 		{Target: Target{Group: "security.openshift.io", Resource: "securitycontextconstraints"}, Version: "v1", Kind: "SecurityContextConstraints"},
 		{Target: Target{Group: "", Resource: "secrets", MetadataOnly: true}, Version: "v1", Kind: "Secret", Namespaced: true},
+		{Target: Target{Group: "", Resource: "configmaps", MetadataOnly: true}, Version: "v1", Kind: "ConfigMap", Namespaced: true},
 	})
 
 	for _, r := range results {
@@ -181,5 +187,90 @@ func TestRunEndToEnd(t *testing.T) {
 	}
 	if strings.Contains(s, "c2VjcmV0") || strings.Contains(s, lastApplied) {
 		t.Errorf("secret value leaked into output: %s", s)
+	}
+}
+
+func TestFilterTargets(t *testing.T) {
+	all := []Target{
+		{Group: "", Resource: "pods"},
+		{Group: "", Resource: "secrets"},
+		{Group: "security.openshift.io", Resource: "securitycontextconstraints"},
+	}
+	cases := []struct {
+		name          string
+		only, exclude []string
+		wantKept      int
+		wantErr       bool
+	}{
+		{"no filters keeps all", nil, nil, 3, false},
+		{"only one", []string{"securitycontextconstraints.security.openshift.io"}, nil, 1, false},
+		{"exclude one", nil, []string{"secrets"}, 2, false},
+		{"only and exclude", []string{"pods", "secrets"}, []string{"secrets"}, 1, false},
+		{"typo is an error", []string{"pod"}, nil, 0, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			kept, dropped, err := FilterTargets(all, tc.only, tc.exclude)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if err == nil && (len(kept) != tc.wantKept || len(kept)+len(dropped) != len(all)) {
+				t.Errorf("kept=%d dropped=%d, want kept=%d", len(kept), len(dropped), tc.wantKept)
+			}
+		})
+	}
+}
+
+func TestListWriterReset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "out.json")
+	w, err := newListWriter(path, map[string]any{"resource": "pods"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Write(map[string]any{"n": 1})
+	w.Write(map[string]any{"n": 2})
+	if err := w.reset(); err != nil { // simulate a restarted listing
+		t.Fatal(err)
+	}
+	w.Write(map[string]any{"n": 3})
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Items []map[string]int `json:"items"`
+	}
+	b, _ := os.ReadFile(path)
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatalf("invalid JSON after reset: %v\n%s", err, b)
+	}
+	if len(doc.Items) != 1 || doc.Items[0]["n"] != 3 {
+		t.Errorf("reset did not discard earlier items: %s", b)
+	}
+}
+
+func TestZipDir(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "openshifthound-test")
+	os.MkdirAll(filepath.Join(dir, "resources"), 0o750)
+	os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(`{}`), 0o600)
+	os.WriteFile(filepath.Join(dir, "resources", "core_pods.json"), []byte(`{"items":[]}`), 0o600)
+
+	dest := dir + ".zip"
+	if err := ZipDir(dir, dest); err != nil {
+		t.Fatal(err)
+	}
+	zr, err := zip.OpenReader(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer zr.Close()
+	names := map[string]bool{}
+	for _, f := range zr.File {
+		names[f.Name] = true
+	}
+	for _, want := range []string{"openshifthound-test/manifest.json", "openshifthound-test/resources/core_pods.json"} {
+		if !names[want] {
+			t.Errorf("archive missing %s (has %v)", want, names)
+		}
 	}
 }

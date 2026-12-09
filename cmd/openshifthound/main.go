@@ -292,7 +292,27 @@ func runCollect(ctx context.Context, args []string) error {
 	workers := fs.Int("workers", 4, "resource types collected in parallel")
 	pageSize := fs.Int64("page-size", 500, "objects per API request")
 	skipSecrets := fs.Bool("skip-secrets", false, "do not collect Secret metadata at all")
+	only := fs.String("only", "", "comma-separated resources to collect, e.g. pods,securitycontextconstraints.security.openshift.io")
+	exclude := fs.String("exclude", "", "comma-separated resources to skip")
+	zipOut := fs.Bool("zip", false, "pack the output folder into <folder>.zip and remove the folder")
+	listTargets := fs.Bool("list-targets", false, "print the resource names --only/--exclude accept, then exit")
 	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
+	// --list-targets needs no cluster connection.
+	if *listTargets {
+		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "NAME\tWHY")
+		for _, t := range collector.DefaultTargets {
+			fmt.Fprintf(tw, "%s\t%s\n", collector.TargetName(t), t.Why)
+		}
+		return tw.Flush()
+	}
+
+	// Apply --only/--exclude before connecting, so typos fail fast.
+	targets, dropped, err := collector.FilterTargets(collector.DefaultTargets, splitList(*only), splitList(*exclude))
+	if err != nil {
 		return err
 	}
 	log := newLogger(c.verbose)
@@ -315,10 +335,12 @@ func runCollect(ctx context.Context, args []string) error {
 	}
 
 	// 2. Discovery: which of our targets does this cluster serve?
-	targets := collector.DefaultTargets
 	resolved, missing, warnings, err := collector.Resolve(cl.cs.Discovery(), targets)
 	if err != nil {
 		return err
+	}
+	for _, t := range dropped {
+		missing = append(missing, collector.Missing{Group: t.Group, Resource: t.Resource, Reason: "filtered out by --only/--exclude"})
 	}
 
 	// 3. Access: drop targets we may not list (saves pointless 403s) and
@@ -394,6 +416,19 @@ func runCollect(ctx context.Context, args []string) error {
 	log.Info("done", "complete", fmt.Sprintf("%d/%d", complete, len(results)),
 		"objects", objects, "notCollected", len(missing), "output", dir)
 
+	// 7. Optional zip. The folder is removed only after the archive was
+	//    written successfully, so a failure never loses data.
+	if *zipOut {
+		archive := strings.TrimRight(dir, `/\`) + ".zip"
+		if err := collector.ZipDir(dir, archive); err != nil {
+			return fmt.Errorf("zipping output (folder kept): %w", err)
+		}
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("zip written to %s but removing the folder failed: %w", archive, err)
+		}
+		log.Info("zipped", "archive", archive)
+	}
+
 	if ctx.Err() != nil {
 		return errors.New("interrupted: output is partial (see manifest.json)")
 	}
@@ -411,4 +446,15 @@ func defaultOutputDir(server string, t time.Time) string {
 		host = u.Hostname()
 	}
 	return fmt.Sprintf("openshifthound-%s-%s", host, t.Format("20060102T150405Z"))
+}
+
+// splitList turns "a, b,,c" into ["a" "b" "c"]. An empty string gives nil.
+func splitList(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }

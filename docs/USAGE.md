@@ -82,7 +82,7 @@ clusterroles.rbac.authorization.k8s.io                 yes       RBAC: allowed b
 securitycontextconstraints.security.openshift.io       yes       ...
 machineconfigs.machineconfiguration.openshift.io       no
 ...
-35 of 37 resource types listable cluster-wide.
+38 of 40 resource types listable cluster-wide.
 ```
 
 `--json` prints the same information as JSON.
@@ -103,6 +103,10 @@ openshifthound collect
 | `--workers N` | `4` | Resource types collected in parallel |
 | `--page-size N` | `500` | Objects per API request |
 | `--skip-secrets` | off | Don't collect Secret metadata at all |
+| `--only LIST` | all | Comma-separated resources to collect, e.g. `pods,securitycontextconstraints.security.openshift.io` |
+| `--exclude LIST` | none | Comma-separated resources to skip |
+| `--list-targets` | | Print the names `--only`/`--exclude` accept (no cluster needed) and exit |
+| `--zip` | off | Pack the output into `<folder>.zip` and remove the folder |
 | `--verbose` | off | Debug logging |
 | plus all authentication flags from section 1 | | |
 
@@ -118,16 +122,26 @@ Progress is logged to stderr:
 
 ```
 level=INFO msg=authenticated user=system:serviceaccount:openshifthound:openshifthound auth=kubeconfig ...
-level=INFO msg=collecting resourceTypes=35 output=openshifthound-api.cluster.example.com-20261209T105200Z
+level=INFO msg=collecting resourceTypes=38 output=openshifthound-api.cluster.example.com-20261209T105200Z
 level=INFO msg=collected resource=securitycontextconstraints.security.openshift.io objects=9 pages=1
 level=INFO msg=collected resource=pods objects=812 pages=2
 ...
-level=INFO msg=done complete=35/35 objects=15432 notCollected=2 output=...
+level=INFO msg=done complete=38/38 objects=15432 notCollected=2 output=...
 ```
+
+### Collecting only part of the cluster
+
+```bash
+openshifthound collect --list-targets                      # valid names
+openshifthound collect --only clusterroles.rbac.authorization.k8s.io,clusterrolebindings.rbac.authorization.k8s.io
+openshifthound collect --exclude secrets,configmaps --zip  # leave out secret/configmap names, produce one zip
+```
+
+Filtered-out resources are listed in `manifest.json` under `missing`, so the analyzer knows they weren't collected.
 
 ### Large clusters
 
-- Raise `--page-size` (e.g. `2000`) if you see "continue token expired" errors. These happen when one resource type takes longer than a few minutes to page through.
+- If paging through one resource type takes longer than the server keeps its snapshot (a few minutes), the collector restarts that resource automatically, up to 3 attempts. If it still fails, raise `--page-size` (e.g. `2000`).
 - `--workers` above about 8 rarely helps; the API server's own rate limits become the bottleneck.
 
 ---
@@ -185,4 +199,4 @@ jq -r '.items[] | select(.metadata.annotations["openshift.io/scc"]=="privileged"
 | `not collected ... reason="not allowed to list cluster-wide"` | Your identity lacks `list` on that resource. Use `deploy/rbac.yaml` or a more privileged account. |
 | `not collected ... reason="API not served by this cluster"` | That feature isn't installed (e.g. no OLM). Expected; nothing to do. |
 | `some API groups could not be discovered` | An aggregated API (often metrics) is unhealthy. Other data is still collected. |
-| `continue token expired` | Increase `--page-size`. |
+| `continue token expired` (after 3 attempts) | Increase `--page-size`. |

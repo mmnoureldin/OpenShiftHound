@@ -65,6 +65,7 @@ Only run it against clusters you are authorized to assess.
 ## Roadmap
 
 - [x] Collector: auth chain, identity/access checks, discovery, paging, metadata-only Secrets
+- [x] Collector: --only/--exclude filters, --zip, automatic restart on expired page tokens
 - [ ] Analyzer: RBAC resolution (aggregation, wildcards, escalate/bind/impersonate)
 - [ ] Analyzer: SCC admission logic and node-escape edges
 - [ ] OpenGraph output + BloodHound custom node icons

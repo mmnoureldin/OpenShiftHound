@@ -156,10 +156,29 @@ func (c *Collector) collectOne(ctx context.Context, t ResolvedTarget) (res Resul
 	}
 	res.File = rel
 
-	if t.MetadataOnly {
-		err = c.listSecretsMetadata(ctx, t.GVR(), w, &res)
-	} else {
-		err = c.listFull(ctx, t.GVR(), w, &res)
+	// A listing can fail half-way when the "continue" token expires (the
+	// server keeps a consistent snapshot only for a few minutes). Then we
+	// throw away what we wrote and start this resource again, up to
+	// maxAttempts times. Each new attempt gets a fresh snapshot.
+	const maxAttempts = 3
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		switch {
+		case t.MetadataOnly && t.Group == "" && t.Resource == "secrets":
+			err = c.listSecretsMetadata(ctx, t.GVR(), w, &res)
+		case t.MetadataOnly:
+			err = c.listMetadataOnly(ctx, t, w, &res)
+		default:
+			err = c.listFull(ctx, t.GVR(), w, &res)
+		}
+		if err == nil || !isExpired(err) || attempt == maxAttempts {
+			break // GO NOTE: "break" inside a switch only leaves the switch; this one sits after it, so it leaves the for loop
+		}
+		c.log.Warn("continue token expired, restarting", "resource", TargetName(t.Target), "attempt", attempt+1)
+		res.Count, res.Pages = 0, 0
+		if rerr := w.reset(); rerr != nil {
+			err = rerr
+			break
+		}
 	}
 	// Always close: this writes the closing "]}" so the file is valid JSON
 	// even when we stopped half-way. Keep the first error we saw.
@@ -169,11 +188,11 @@ func (c *Collector) collectOne(ctx context.Context, t ResolvedTarget) (res Resul
 
 	if err != nil {
 		res.Error = err.Error()
-		c.log.Warn("incomplete", "resource", groupResource(t), "objects", res.Count, "error", err)
+		c.log.Warn("incomplete", "resource", TargetName(t.Target), "objects", res.Count, "error", err)
 		return res
 	}
 	res.Complete = true
-	c.log.Info("collected", "resource", groupResource(t), "objects", res.Count, "pages", res.Pages)
+	c.log.Info("collected", "resource", TargetName(t.Target), "objects", res.Count, "pages", res.Pages)
 	return res
 }
 
@@ -243,21 +262,8 @@ func (c *Collector) listSecretsMetadata(ctx context.Context, gvr schema.GroupVer
 		if typ == "" {
 			typ = "unknown"
 		}
-		meta := item.ObjectMeta // a copy of the struct...
-		meta.ManagedFields = nil
-		if meta.Annotations != nil {
-			// ...but maps are references: copy before deleting so we never
-			// mutate data owned by the client library.
-			ann := make(map[string]string, len(meta.Annotations))
-			for k, v := range meta.Annotations {
-				if k != lastApplied {
-					ann[k] = v
-				}
-			}
-			meta.Annotations = ann
-		}
 		if err := w.Write(map[string]any{
-			"apiVersion": "v1", "kind": "Secret", "type": typ, "metadata": meta,
+			"apiVersion": "v1", "kind": "Secret", "type": typ, "metadata": cleanMeta(item.ObjectMeta),
 		}); err != nil {
 			return err
 		}
@@ -266,6 +272,41 @@ func (c *Collector) listSecretsMetadata(ctx context.Context, gvr schema.GroupVer
 	})
 	res.Pages = pages
 	return err
+}
+
+// listMetadataOnly collects any resource as names, labels and annotations
+// only (used for ConfigMaps). It is the generic version of
+// listSecretsMetadata, without the per-type queries.
+func (c *Collector) listMetadataOnly(ctx context.Context, t ResolvedTarget, w *listWriter, res *Result) error {
+	pages, err := c.pageMetadata(ctx, t.GVR(), "", func(item *metav1.PartialObjectMetadata) error {
+		if err := w.Write(map[string]any{
+			"apiVersion": t.GVR().GroupVersion().String(), "kind": t.Kind, "metadata": cleanMeta(item.ObjectMeta),
+		}); err != nil {
+			return err
+		}
+		res.Count++
+		return nil
+	})
+	res.Pages = pages
+	return err
+}
+
+// cleanMeta returns a copy of the metadata without managedFields and the
+// last-applied annotation (which can contain the full object, values included).
+func cleanMeta(meta metav1.ObjectMeta) metav1.ObjectMeta {
+	meta.ManagedFields = nil // meta is already a copy: structs are passed by value
+	if meta.Annotations != nil {
+		// ...but maps are references: build a new one so we never mutate
+		// data owned by the client library.
+		ann := make(map[string]string, len(meta.Annotations))
+		for k, v := range meta.Annotations {
+			if k != lastApplied {
+				ann[k] = v
+			}
+		}
+		meta.Annotations = ann
+	}
+	return meta
 }
 
 // pageMetadata pages through metadata-only results and calls fn for each item.
@@ -320,6 +361,13 @@ func explainListError(err error) error {
 	}
 }
 
+// isExpired reports whether err (possibly wrapped by explainListError) means
+// "the continue token expired". errors.As-style unwrapping is done for us by
+// the apierrors helpers, which look through %w-wrapped errors.
+func isExpired(err error) bool {
+	return apierrors.IsResourceExpired(err) || apierrors.IsGone(err)
+}
+
 // fileName builds "core_pods.json", "security.openshift.io_securitycontextconstraints.json"...
 func fileName(t ResolvedTarget) string {
 	g := t.Group
@@ -329,22 +377,16 @@ func fileName(t ResolvedTarget) string {
 	return g + "_" + t.Resource + ".json"
 }
 
-func groupResource(t ResolvedTarget) string {
-	if t.Group == "" {
-		return t.Resource
-	}
-	return t.Resource + "." + t.Group // same style as `oc get securitycontextconstraints.security.openshift.io`
-}
-
 // ---------------------------------------------------------------------------
 // listWriter streams a JSON document of the form {...header..., "items":[ ... ]}
 // one item at a time, so we never hold a whole resource type in memory.
 // ---------------------------------------------------------------------------
 
 type listWriter struct {
-	f  *os.File
-	bw *bufio.Writer // buffers small writes into big ones (much faster on disk)
-	n  int           // items written so far
+	f      *os.File
+	bw     *bufio.Writer // buffers small writes into big ones (much faster on disk)
+	n      int           // items written so far
+	header []byte        // the opening text, kept so reset() can rewrite it
 }
 
 func newListWriter(path string, header map[string]any) (*listWriter, error) {
@@ -361,14 +403,31 @@ func newListWriter(path string, header map[string]any) (*listWriter, error) {
 
 	// Trick: marshal the header as a normal JSON object, then drop its final
 	// "}" and append the opening of the items array ourselves.
+	// GO NOTE: hb[:n:n] is a "full slice expression"; the third number caps
+	// the capacity so append() must copy instead of overwriting hb's memory.
 	hb, err := json.Marshal(header)
 	if err != nil {
 		f.Close()
 		return nil, err
 	}
-	bw.Write(hb[:len(hb)-1]) // everything except the closing brace
-	bw.WriteString(`,"items":[` + "\n")
-	return &listWriter{f: f, bw: bw}, nil
+	head := append(hb[:len(hb)-1:len(hb)-1], []byte(`,"items":[`+"\n")...) // everything except "}" + array start
+	bw.Write(head)
+	return &listWriter{f: f, bw: bw, header: head}, nil
+}
+
+// reset discards everything written so far and starts the document again.
+// Used when a listing has to be restarted from the first page.
+func (w *listWriter) reset() error {
+	w.bw.Reset(w.f) // drop anything still buffered in memory
+	if err := w.f.Truncate(0); err != nil {
+		return err
+	}
+	if _, err := w.f.Seek(0, 0); err != nil { // 0, 0 = offset 0 from the start
+		return err
+	}
+	w.n = 0
+	_, err := w.bw.Write(w.header)
+	return err
 }
 
 // Write appends one item (anything encoding/json can marshal).
