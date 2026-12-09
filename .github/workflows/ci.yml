@@ -24,6 +24,12 @@ jobs:
       - name: go mod tidy
         run: go mod tidy
 
+      # Print the tidied files into the log so they can be copied from there.
+      - name: Show go.mod and go.sum
+        run: |
+          echo "=====GOMOD-BEGIN====="; cat go.mod; echo "=====GOMOD-END====="
+          echo "=====GOSUM-BEGIN====="; cat go.sum; echo "=====GOSUM-END====="
+
       - name: Upload go.sum
         uses: actions/upload-artifact@v4
         with:
