@@ -66,6 +66,13 @@ type Result struct {
 	Error      string `json:"error,omitempty"` // why it is incomplete
 	Skipped    string `json:"skipped,omitempty"`
 	DurationMS int64  `json:"durationMs"`
+
+	// Scope is "cluster" (one list across all namespaces) or "namespaces"
+	// (the low-privilege fallback: one list per namespace, see ResolvedTarget.Namespaces).
+	Scope string `json:"scope"`
+	// ForbiddenNamespaces lists namespaces we were not allowed to read in
+	// "namespaces" scope. Their objects are missing from the output.
+	ForbiddenNamespaces []string `json:"forbiddenNamespaces,omitempty"`
 }
 
 // Collector holds the API clients and options. Create it with New.
@@ -160,21 +167,43 @@ func (c *Collector) collectOne(ctx context.Context, t ResolvedTarget) (res Resul
 	// server keeps a consistent snapshot only for a few minutes). Then we
 	// throw away what we wrote and start this resource again, up to
 	// maxAttempts times. Each new attempt gets a fresh snapshot.
+	//
+	// SCOPES: normally we make one cluster-wide list (namespace ""). In the
+	// low-privilege fallback, t.Namespaces holds the namespaces to read one
+	// by one; a 403 in one of them is recorded and we move on.
+	scopes := []string{metav1.NamespaceAll} // NamespaceAll is "" = every namespace
+	res.Scope = "cluster"
+	if len(t.Namespaces) > 0 {
+		scopes, res.Scope = t.Namespaces, "namespaces"
+	}
+
 	const maxAttempts = 3
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
-		switch {
-		case t.MetadataOnly && t.Group == "" && t.Resource == "secrets":
-			err = c.listSecretsMetadata(ctx, t.GVR(), w, &res)
-		case t.MetadataOnly:
-			err = c.listMetadataOnly(ctx, t, w, &res)
-		default:
-			err = c.listFull(ctx, t.GVR(), w, &res)
+		err = nil
+		for _, ns := range scopes {
+			switch {
+			case t.MetadataOnly && t.Group == "" && t.Resource == "secrets":
+				err = c.listSecretsMetadata(ctx, t.GVR(), ns, w, &res)
+			case t.MetadataOnly:
+				err = c.listMetadataOnly(ctx, t, ns, w, &res)
+			default:
+				err = c.listFull(ctx, t.GVR(), ns, w, &res)
+			}
+			// In per-namespace mode a 403 only means "not this namespace".
+			if err != nil && res.Scope == "namespaces" && isForbidden(err) {
+				res.ForbiddenNamespaces = append(res.ForbiddenNamespaces, ns)
+				err = nil
+				continue
+			}
+			if err != nil {
+				break // leaves the namespace loop
+			}
 		}
 		if err == nil || !isExpired(err) || attempt == maxAttempts {
 			break // GO NOTE: "break" inside a switch only leaves the switch; this one sits after it, so it leaves the for loop
 		}
 		c.log.Warn("continue token expired, restarting", "resource", TargetName(t.Target), "attempt", attempt+1)
-		res.Count, res.Pages = 0, 0
+		res.Count, res.Pages, res.ForbiddenNamespaces = 0, 0, nil
 		if rerr := w.reset(); rerr != nil {
 			err = rerr
 			break
@@ -191,6 +220,12 @@ func (c *Collector) collectOne(ctx context.Context, t ResolvedTarget) (res Resul
 		c.log.Warn("incomplete", "resource", TargetName(t.Target), "objects", res.Count, "error", err)
 		return res
 	}
+	if len(res.ForbiddenNamespaces) > 0 {
+		// Some namespaces were unreadable: the data is partial, say so.
+		res.Error = fmt.Sprintf("forbidden in %d of %d namespaces", len(res.ForbiddenNamespaces), len(scopes))
+		c.log.Warn("partial", "resource", TargetName(t.Target), "objects", res.Count, "forbiddenNamespaces", len(res.ForbiddenNamespaces))
+		return res
+	}
 	res.Complete = true
 	c.log.Info("collected", "resource", TargetName(t.Target), "objects", res.Count, "pages", res.Pages)
 	return res
@@ -201,12 +236,12 @@ func (c *Collector) collectOne(ctx context.Context, t ResolvedTarget) (res Resul
 // PAGINATION: the API returns at most opts.Limit objects plus a "continue"
 // token. We send the token back to get the next page, until it is empty.
 // The token expires after a few minutes (HTTP 410 Gone); see explainListError.
-func (c *Collector) listFull(ctx context.Context, gvr schema.GroupVersionResource, w *listWriter, res *Result) error {
+func (c *Collector) listFull(ctx context.Context, gvr schema.GroupVersionResource, ns string, w *listWriter, res *Result) error {
 	opts := metav1.ListOptions{Limit: c.opts.PageSize}
 	for {
-		// Calling List on Resource(gvr) without .Namespace(...) lists across
-		// ALL namespaces for namespaced resources (like `oc get pods -A`).
-		list, err := c.dyn.Resource(gvr).List(ctx, opts)
+		// Namespace("") lists across ALL namespaces (like `oc get pods -A`);
+		// it is also correct for cluster-scoped resources such as nodes.
+		list, err := c.dyn.Resource(gvr).Namespace(ns).List(ctx, opts)
 		if err != nil {
 			return explainListError(err)
 		}
@@ -242,12 +277,12 @@ func (c *Collector) listFull(ctx context.Context, gvr schema.GroupVersionResourc
 // The metadata response has no "type" field, so we first run one filtered
 // query per known type (field selector "type=<t>") and remember each
 // Secret's type by UID, then do a final unfiltered pass to write everything.
-func (c *Collector) listSecretsMetadata(ctx context.Context, gvr schema.GroupVersionResource, w *listWriter, res *Result) error {
+func (c *Collector) listSecretsMetadata(ctx context.Context, gvr schema.GroupVersionResource, ns string, w *listWriter, res *Result) error {
 	typeByUID := make(map[types.UID]string)
 	for _, st := range SecretTypes {
 		// st is captured by the closure below. Since Go 1.22 each loop
 		// iteration has its own copy of the loop variable, so this is safe.
-		_, err := c.pageMetadata(ctx, gvr, "type="+st, func(item *metav1.PartialObjectMetadata) error {
+		_, err := c.pageMetadata(ctx, gvr, ns, "type="+st, func(item *metav1.PartialObjectMetadata) error {
 			typeByUID[item.UID] = st
 			return nil
 		})
@@ -257,7 +292,7 @@ func (c *Collector) listSecretsMetadata(ctx context.Context, gvr schema.GroupVer
 		}
 	}
 
-	pages, err := c.pageMetadata(ctx, gvr, "", func(item *metav1.PartialObjectMetadata) error {
+	pages, err := c.pageMetadata(ctx, gvr, ns, "", func(item *metav1.PartialObjectMetadata) error {
 		typ := typeByUID[item.UID] // missing key => "" (zero value)
 		if typ == "" {
 			typ = "unknown"
@@ -270,15 +305,15 @@ func (c *Collector) listSecretsMetadata(ctx context.Context, gvr schema.GroupVer
 		res.Count++
 		return nil
 	})
-	res.Pages = pages
+	res.Pages += pages // += because in namespace scope we are called once per namespace
 	return err
 }
 
 // listMetadataOnly collects any resource as names, labels and annotations
 // only (used for ConfigMaps). It is the generic version of
 // listSecretsMetadata, without the per-type queries.
-func (c *Collector) listMetadataOnly(ctx context.Context, t ResolvedTarget, w *listWriter, res *Result) error {
-	pages, err := c.pageMetadata(ctx, t.GVR(), "", func(item *metav1.PartialObjectMetadata) error {
+func (c *Collector) listMetadataOnly(ctx context.Context, t ResolvedTarget, ns string, w *listWriter, res *Result) error {
+	pages, err := c.pageMetadata(ctx, t.GVR(), ns, "", func(item *metav1.PartialObjectMetadata) error {
 		if err := w.Write(map[string]any{
 			"apiVersion": t.GVR().GroupVersion().String(), "kind": t.Kind, "metadata": cleanMeta(item.ObjectMeta),
 		}); err != nil {
@@ -287,7 +322,7 @@ func (c *Collector) listMetadataOnly(ctx context.Context, t ResolvedTarget, w *l
 		res.Count++
 		return nil
 	})
-	res.Pages = pages
+	res.Pages += pages // += because in namespace scope we are called once per namespace
 	return err
 }
 
@@ -313,13 +348,13 @@ func cleanMeta(meta metav1.ObjectMeta) metav1.ObjectMeta {
 //
 // GO NOTE: fn is a FUNCTION VALUE. Functions are first-class in Go: you can
 // pass them as arguments, which lets one paging loop serve two different uses.
-func (c *Collector) pageMetadata(ctx context.Context, gvr schema.GroupVersionResource, fieldSelector string,
+func (c *Collector) pageMetadata(ctx context.Context, gvr schema.GroupVersionResource, ns, fieldSelector string,
 	fn func(*metav1.PartialObjectMetadata) error) (int, error) {
 
 	opts := metav1.ListOptions{Limit: c.opts.PageSize, FieldSelector: fieldSelector}
 	pages := 0
 	for {
-		list, err := c.meta.Resource(gvr).List(ctx, opts)
+		list, err := c.meta.Resource(gvr).Namespace(ns).List(ctx, opts)
 		if err != nil {
 			return pages, explainListError(err)
 		}
@@ -367,6 +402,9 @@ func explainListError(err error) error {
 func isExpired(err error) bool {
 	return apierrors.IsResourceExpired(err) || apierrors.IsGone(err)
 }
+
+// isForbidden reports an HTTP 403 (also through wrapped errors).
+func isForbidden(err error) bool { return apierrors.IsForbidden(err) }
 
 // fileName builds "core_pods.json", "security.openshift.io_securitycontextconstraints.json"...
 func fileName(t ResolvedTarget) string {

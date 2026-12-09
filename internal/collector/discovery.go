@@ -29,6 +29,11 @@ type ResolvedTarget struct {
 	Version    string // server-preferred version, e.g. "v1"
 	Kind       string // e.g. "SecurityContextConstraints"
 	Namespaced bool   // true for pods/roles..., false for nodes/clusterroles...
+
+	// Namespaces, when set, switches to the low-privilege fallback: list
+	// this resource one namespace at a time instead of cluster-wide. The
+	// caller fills it in for namespaced resources it may not list cluster-wide.
+	Namespaces []string
 }
 
 // GVR builds the GroupVersionResource the dynamic client needs.

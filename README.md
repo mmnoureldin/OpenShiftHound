@@ -32,7 +32,7 @@ OpenShiftHound reads an OpenShift cluster's identities, permissions and workload
 ```bash
 git clone https://github.com/mmnoureldin/OpenShiftHound.git
 cd OpenShiftHound
-make tidy build              # needs Go 1.24+
+make build                   # needs Go 1.24+
 
 oc login https://api.cluster.example.com:6443
 ./bin/openshifthound whoami  # who am I, and what can I read?
@@ -65,7 +65,7 @@ Only run it against clusters you are authorized to assess.
 ## Roadmap
 
 - [x] Collector: auth chain, identity/access checks, discovery, paging, metadata-only Secrets
-- [x] Collector: --only/--exclude filters, --zip, automatic restart on expired page tokens
+- [x] Collector hardening: filters, --zip, restart on expired page tokens, namespace fallback, container image
 - [ ] Analyzer: RBAC resolution (aggregation, wildcards, escalate/bind/impersonate)
 - [ ] Analyzer: SCC admission logic and node-escape edges
 - [ ] OpenGraph output + BloodHound custom node icons

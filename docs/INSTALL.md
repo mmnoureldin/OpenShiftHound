@@ -89,7 +89,18 @@ To remove everything later:
 oc delete -f deploy/rbac.yaml
 ```
 
-## 5. Install BloodHound CE (for later milestones)
+## 5. Container image (for running inside the cluster)
+
+The `Dockerfile` builds a small image based on Red Hat UBI:
+
+```bash
+podman build -t openshifthound:dev .      # or: docker build -t openshifthound:dev .
+podman run --rm openshifthound:dev version
+```
+
+To build it inside OpenShift and run it as a Job, see "Running inside the cluster" in the [usage guide](USAGE.md#6-running-inside-the-cluster).
+
+## 6. Install BloodHound CE (for later milestones)
 
 The analyzer (next milestone) produces OpenGraph JSON for BloodHound Community Edition. To prepare, follow the Community Edition quick start in the official documentation (<https://bloodhound.specterops.io>). It runs as a Docker Compose stack and is served on `http://localhost:8080`.
 

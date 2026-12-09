@@ -107,6 +107,7 @@ openshifthound collect
 | `--exclude LIST` | none | Comma-separated resources to skip |
 | `--list-targets` | | Print the names `--only`/`--exclude` accept (no cluster needed) and exit |
 | `--zip` | off | Pack the output into `<folder>.zip` and remove the folder |
+| `--namespace-fallback` | on | If a namespaced resource can't be listed cluster-wide, read it namespace by namespace (see below). `--namespace-fallback=false` turns it off |
 | `--verbose` | off | Debug logging |
 | plus all authentication flags from section 1 | | |
 
@@ -128,6 +129,16 @@ level=INFO msg=collected resource=pods objects=812 pages=2
 ...
 level=INFO msg=done complete=38/38 objects=15432 notCollected=2 output=...
 ```
+
+### Low-privilege accounts (namespace fallback)
+
+An ordinary developer account usually can't list pods or rolebindings across the whole cluster, but can inside its own projects. When a cluster-wide list isn't allowed for a namespaced resource, the collector:
+
+1. lists the projects the account can see (OpenShift filters `projects` per user, so this works for any logged-in user),
+2. reads the resource one project at a time,
+3. records any project that still answers 403 under `forbiddenNamespaces`.
+
+In `manifest.json` those resources show `"scope": "namespaces"` and `complete: false` if any project was forbidden. Expect this to be slower: one or more requests per project and resource.
 
 ### Collecting only part of the cluster
 
@@ -200,3 +211,27 @@ jq -r '.items[] | select(.metadata.annotations["openshift.io/scc"]=="privileged"
 | `not collected ... reason="API not served by this cluster"` | That feature isn't installed (e.g. no OLM). Expected; nothing to do. |
 | `some API groups could not be discovered` | An aggregated API (often metrics) is unhealthy. Other data is still collected. |
 | `continue token expired` (after 3 attempts) | Increase `--page-size`. |
+
+---
+
+## 6. Running inside the cluster
+
+The collector can run as a Job using the read-only service account from `deploy/rbac.yaml`. It then authenticates with the pod's own token, so you pass no credentials.
+
+```bash
+oc apply -f deploy/rbac.yaml
+
+# Build the image inside the cluster from this source folder
+oc new-build --name openshifthound --binary --strategy docker -n openshifthound
+oc start-build openshifthound --from-dir . --follow -n openshifthound
+
+# Run it, then copy the zip out
+oc apply -f deploy/job.yaml
+oc logs -f job/openshifthound -n openshifthound      # wait for msg=zipped
+POD=$(oc get pods -n openshifthound -l job-name=openshifthound -o name | head -1)
+oc cp openshifthound/${POD#pod/}:/data/result.zip ./result.zip
+oc delete job openshifthound -n openshifthound
+```
+
+The pod keeps running for one hour after collecting so you have time to copy the file. The data exists only inside the pod and is removed with it. Building with `--from-dir .` uploads your source folder, so don't run it from a folder that contains earlier collection output (`.dockerignore` excludes `openshifthound-*` folders and zips, but stay careful).
+

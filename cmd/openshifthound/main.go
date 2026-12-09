@@ -27,12 +27,14 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"sort"
 	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -296,6 +298,7 @@ func runCollect(ctx context.Context, args []string) error {
 	exclude := fs.String("exclude", "", "comma-separated resources to skip")
 	zipOut := fs.Bool("zip", false, "pack the output folder into <folder>.zip and remove the folder")
 	listTargets := fs.Bool("list-targets", false, "print the resource names --only/--exclude accept, then exit")
+	nsFallback := fs.Bool("namespace-fallback", true, "when a namespaced resource can't be listed cluster-wide, try each visible namespace")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -351,12 +354,32 @@ func runCollect(ctx context.Context, args []string) error {
 		allowed[schema.GroupResource{Group: a.Group, Resource: a.Resource}] = a
 	}
 
+	// Namespaces visible to us, fetched only if the fallback is needed.
+	// GO NOTE: a closure (function literal) can capture local variables such
+	// as "visible" and "fetched"; here it gives us a lazy, fetch-once helper.
+	var visible []string
+	fetched := false
+	visibleNamespaces := func() []string {
+		if !fetched {
+			fetched = true
+			var src string
+			visible, src = listVisibleNamespaces(ctx, cl.dyn)
+			log.Info("namespace fallback", "visibleNamespaces", len(visible), "source", src)
+		}
+		return visible
+	}
+
 	var toCollect []collector.ResolvedTarget
 	for _, t := range resolved {
 		a := allowed[schema.GroupResource{Group: t.Group, Resource: t.Resource}]
 		switch {
 		case t.Group == "" && t.Resource == "secrets" && *skipSecrets:
 			missing = append(missing, collector.Missing{Group: t.Group, Resource: t.Resource, Reason: "skipped by --skip-secrets"})
+		case !a.Allowed && a.Error == "" && t.Namespaced && *nsFallback && len(visibleNamespaces()) > 0:
+			// LOW-PRIVILEGE FALLBACK: not allowed cluster-wide, but the user
+			// may still read it inside the projects they belong to.
+			t.Namespaces = visibleNamespaces()
+			toCollect = append(toCollect, t)
 		case !a.Allowed && a.Error == "":
 			missing = append(missing, collector.Missing{Group: t.Group, Resource: t.Resource, Reason: "not allowed to list cluster-wide"})
 		default:
@@ -457,4 +480,34 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+// listVisibleNamespaces returns the namespaces the current identity can see.
+//
+// OpenShift's "projects" API is special: ANY authenticated user may list it,
+// and the server filters the answer down to the projects that user has access
+// to. That makes it the right source for low-privilege runs. If it fails we
+// try plain namespaces (which needs cluster-wide permission).
+// The second return value says which source answered, for the log.
+func listVisibleNamespaces(ctx context.Context, dyn dynamic.Interface) ([]string, string) {
+	sources := []struct {
+		name string
+		gvr  schema.GroupVersionResource
+	}{
+		{"projects", schema.GroupVersionResource{Group: "project.openshift.io", Version: "v1", Resource: "projects"}},
+		{"namespaces", schema.GroupVersionResource{Group: "", Version: "v1", Resource: "namespaces"}},
+	}
+	for _, src := range sources {
+		list, err := dyn.Resource(src.gvr).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			continue
+		}
+		names := make([]string, 0, len(list.Items))
+		for _, item := range list.Items {
+			names = append(names, item.GetName())
+		}
+		sort.Strings(names)
+		return names, src.name
+	}
+	return nil, "none (projects and namespaces both unreadable)"
 }

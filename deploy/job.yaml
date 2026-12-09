@@ -1,0 +1,52 @@
+# Run the collector inside the cluster as the read-only service account.
+#
+# Prerequisites:
+#   1. oc apply -f deploy/rbac.yaml
+#   2. An image the cluster can pull. Build it from the Dockerfile and push
+#      it to a registry, then set "image:" below. For example, using the
+#      cluster's internal registry:
+#        oc new-build --name openshifthound --binary --strategy docker -n openshifthound
+#        oc start-build openshifthound --from-dir . --follow -n openshifthound
+#      and use image: image-registry.openshift-image-registry.svc:5000/openshifthound/openshifthound:latest
+#
+# Run and fetch the results:
+#   oc apply -f deploy/job.yaml
+#   oc logs -f job/openshifthound -n openshifthound          # wait for msg=zipped
+#   POD=$(oc get pods -n openshifthound -l job-name=openshifthound -o name | head -1)
+#   oc cp openshifthound/${POD#pod/}:/data/result.zip ./result.zip
+#   oc delete job openshifthound -n openshifthound           # stops the pod early
+#
+# The pod sleeps for one hour after collecting so you have time to copy the
+# zip. The data lives only in the pod's emptyDir and disappears with it.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: openshifthound
+  namespace: openshifthound
+spec:
+  backoffLimit: 0          # don't retry automatically
+  ttlSecondsAfterFinished: 600
+  template:
+    spec:
+      serviceAccountName: openshifthound   # in-cluster auth uses this SA's token
+      restartPolicy: Never
+      containers:
+        - name: collector
+          image: image-registry.openshift-image-registry.svc:5000/openshifthound/openshifthound:latest
+          command: ["/bin/sh", "-c"]
+          args:
+            - openshifthound collect --output /data/result --zip && sleep 3600
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            capabilities: {drop: ["ALL"]}
+            seccompProfile: {type: RuntimeDefault}
+      volumes:
+        - name: data
+          emptyDir: {}

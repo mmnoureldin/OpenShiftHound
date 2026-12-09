@@ -1,0 +1,6 @@
+# Keep build output and collected cluster data out of the image build context
+bin/
+dist/
+openshifthound-*/
+*.zip
+.git/

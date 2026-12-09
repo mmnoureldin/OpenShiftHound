@@ -8,11 +8,13 @@ import (
 	"archive/zip"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -272,5 +274,42 @@ func TestZipDir(t *testing.T) {
 		if !names[want] {
 			t.Errorf("archive missing %s (has %v)", want, names)
 		}
+	}
+}
+
+// TestNamespaceFallback runs the low-privilege mode: pods are listed one
+// namespace at a time, and a 403 in one namespace is recorded, not fatal.
+func TestNamespaceFallback(t *testing.T) {
+	podGVR := schema.GroupVersionResource{Version: "v1", Resource: "pods"}
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{podGVR: "PodList"})
+	for _, ns := range []string{"team-a", "team-b"} {
+		pod := &unstructured.Unstructured{Object: map[string]interface{}{
+			"apiVersion": "v1", "kind": "Pod",
+			"metadata": map[string]interface{}{"name": "web", "namespace": ns},
+		}}
+		if _, err := dyn.Resource(podGVR).Namespace(ns).Create(context.Background(), pod, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A "reactor" intercepts fake API calls: make team-b answer 403.
+	dyn.PrependReactor("list", "pods", func(action clienttesting.Action) (bool, runtime.Object, error) {
+		if action.GetNamespace() == "team-b" {
+			return true, nil, apierrors.NewForbidden(schema.GroupResource{Resource: "pods"}, "", errors.New("no access"))
+		}
+		return false, nil, nil // false = not handled, fall through to the normal fake
+	})
+
+	c := New(dyn, nil, Options{OutputDir: t.TempDir()}, nil)
+	res := c.Run(context.Background(), []ResolvedTarget{{
+		Target: Target{Resource: "pods"}, Version: "v1", Kind: "Pod", Namespaced: true,
+		Namespaces: []string{"team-a", "team-b"},
+	}})[0]
+
+	if res.Scope != "namespaces" || res.Count != 1 {
+		t.Errorf("scope=%q count=%d, want namespaces/1", res.Scope, res.Count)
+	}
+	if res.Complete || len(res.ForbiddenNamespaces) != 1 || res.ForbiddenNamespaces[0] != "team-b" {
+		t.Errorf("complete=%v forbidden=%v, want incomplete with [team-b]", res.Complete, res.ForbiddenNamespaces)
 	}
 }

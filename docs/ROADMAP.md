@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of December 2026: the **collector** is complete and CI passes. It has not yet been run against a real cluster. The **analyzer** (raw data to BloodHound OpenGraph) has not started.
+Status as of December 2026: the **collector** (Phase 0 included) is complete and CI passes. It has not yet been run against a real cluster (see "Needs your environment"). The **analyzer** (raw data to BloodHound OpenGraph) is next.
 
 ## Done: collector v0
 
@@ -13,21 +13,21 @@ Status as of December 2026: the **collector** is complete and CI passes. It has 
 - `manifest.json` describing identity, access, gaps and per-resource completeness
 - Read-only RBAC manifest, Makefile, CI, install and usage guides
 
-## Phase 0: Harden the collector
+## Phase 0: Harden the collector (done)
 
-- [ ] Run against OpenShift Local (CRC) and fix issues
-- [ ] Commit `go.sum`
-- [x] `--only` / `--exclude` resource filters
+- [x] Commit `go.mod` / `go.sum`; CI fails if they drift
+- [x] `--only` / `--exclude` / `--list-targets` resource filters
 - [x] Zipped output (`--zip`)
 - [x] Restart a resource automatically when its continue token expires
-- [ ] Per-namespace fallback for identities that can't list cluster-wide
+- [x] Per-namespace fallback for identities that can't list cluster-wide
 - [x] Add Services, NetworkPolicies and ConfigMap metadata
+- [x] Container image (`Dockerfile`) and in-cluster Job (`deploy/job.yaml`)
 
 ## Phase 1: Analyzer foundation
 
 - [ ] `analyze <folder>` command reading raw data and the manifest
 - [ ] In-memory graph model
-- [ ] OpenGraph JSON writer, verified by uploading to BloodHound CE
+- [ ] OpenGraph JSON writer, checked against the OpenGraph schema in tests
 - [ ] Structural nodes and edges: users, groups, service accounts, namespaces, pods, nodes, SCCs, roles, secrets; membership, "runs as", "in namespace"
 
 ## Phase 2: RBAC engine
@@ -56,13 +56,22 @@ Status as of December 2026: the **collector** is complete and CI passes. It has 
 
 - [ ] Custom node icons and colours
 - [ ] Saved Cypher queries
-- [ ] Sample dataset and documentation with screenshots
+- [ ] Sample dataset
 
 ## Phase 6: Validation and release
 
 - [ ] Test lab manifests covering each relationship type
-- [ ] Integration tests on OpenShift Local
+- [ ] Integration tests on OpenShift Local (CI-runnable parts)
 - [ ] Tagged releases with binaries and a container image; v0.1.0
+
+## Needs your environment
+
+These need a real cluster or a running BloodHound instance, so they can't be completed from a development workspace alone. They are tracked here instead of blocking a phase.
+
+- [ ] First run of `whoami` and `collect` against OpenShift Local (CRC) or a lab cluster; report errors and share `manifest.json`
+- [ ] Run the container image as a Job in a cluster (`deploy/job.yaml`)
+- [ ] Upload analyzer output to BloodHound CE and confirm it ingests (once Phase 1 lands)
+- [ ] Screenshots for the documentation (Phase 5)
 
 ## Later
 

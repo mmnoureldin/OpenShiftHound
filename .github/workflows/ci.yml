@@ -19,24 +19,12 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # Resolves indirect dependencies and writes go.sum if it is missing or
-      # stale. The updated go.sum is uploaded so it can be committed.
-      - name: go mod tidy
-        run: go mod tidy
-
-      # Print the tidied files into the log so they can be copied from there.
-      - name: Show go.mod and go.sum
+      # go.mod and go.sum are committed. Fail if they are out of date, so a
+      # dependency change always comes with its updated lock file.
+      - name: go.mod / go.sum up to date
         run: |
-          echo "=====GOMOD-BEGIN====="; cat go.mod; echo "=====GOMOD-END====="
-          echo "=====GOSUM-BEGIN====="; cat go.sum; echo "=====GOSUM-END====="
-
-      - name: Upload go.sum
-        uses: actions/upload-artifact@v4
-        with:
-          name: go-sum
-          path: |
-            go.mod
-            go.sum
+          go mod tidy
+          git diff --exit-code go.mod go.sum || (echo "run 'go mod tidy' and commit go.mod/go.sum" && exit 1)
 
       - name: gofmt
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
@@ -49,3 +37,14 @@ jobs:
 
       - name: build all platforms
         run: make release
+
+  # Builds the container image to prove the Dockerfile works. Nothing is
+  # pushed; publishing images comes with tagged releases (roadmap phase 6).
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: docker build
+        run: docker build --build-arg VERSION=ci -t openshifthound:ci .
+      - name: smoke test
+        run: docker run --rm openshifthound:ci version
