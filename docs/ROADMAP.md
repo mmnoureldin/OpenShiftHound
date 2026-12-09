@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of December 2026: the **collector** (Phase 0 included) is complete and CI passes. It has not yet been run against a real cluster (see "Needs your environment"). The **analyzer** (raw data to BloodHound OpenGraph) is next.
+Status as of December 2026: the **collector** (Phase 0 included) is complete and CI passes. It has not yet been run against a real cluster (see "Needs your environment"). The **analyzer** produces BloodHound OpenGraph JSON; the structural graph and RBAC/SCC/OpenShift edges are being filled in phase by phase.
 
 ## Done: collector v0
 
@@ -23,12 +23,12 @@ Status as of December 2026: the **collector** (Phase 0 included) is complete and
 - [x] Add Services, NetworkPolicies and ConfigMap metadata
 - [x] Container image (`Dockerfile`) and in-cluster Job (`deploy/job.yaml`)
 
-## Phase 1: Analyzer foundation
+## Phase 1: Analyzer foundation (done)
 
-- [ ] `analyze <folder>` command reading raw data and the manifest
-- [ ] In-memory graph model
-- [ ] OpenGraph JSON writer, checked against the OpenGraph schema in tests
-- [ ] Structural nodes and edges: users, groups, service accounts, namespaces, pods, nodes, SCCs, roles, secrets; membership, "runs as", "in namespace"
+- [x] `analyze <folder>` command reading raw data and the manifest
+- [x] In-memory graph model
+- [x] OpenGraph JSON writer, checked against the OpenGraph schema in tests
+- [x] Structural nodes and edges: users, groups, service accounts, namespaces, pods, nodes, SCCs, roles, secrets; membership, "runs as", "in namespace"
 
 ## Phase 2: RBAC engine
 

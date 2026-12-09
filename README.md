@@ -37,7 +37,10 @@ make build                   # needs Go 1.24+
 oc login https://api.cluster.example.com:6443
 ./bin/openshifthound whoami  # who am I, and what can I read?
 ./bin/openshifthound collect # writes ./openshifthound-<host>-<time>/
+./bin/openshifthound analyze ./openshifthound-<host>-<time>  # writes openshifthound-graph.json
 ```
+
+Then upload `openshifthound-graph.json` in BloodHound CE under **Administration -> File Ingest**.
 
 ## Code layout (start reading here)
 
@@ -50,6 +53,8 @@ The code is heavily commented as a Go learning guide and as a reference for the 
 | `internal/identity/identity.go` | "Who am I" and "can I list X" checks; interfaces, imports, type assertions |
 | `internal/collector/discovery.go` | Asking the server which APIs exist; maps, embedding |
 | `internal/collector/collector.go` | Paging, streaming JSON to disk, metadata-only Secrets; goroutines, channels, defer |
+| `internal/graph/` | the attack-graph model and the BloodHound OpenGraph writer |
+| `internal/analyzer/` | turning collected data into nodes and edges, pass by pass |
 | `cmd/openshifthound/main.go` | CLI, flags, signal handling, output |
 | `*_test.go` | Table-driven tests and fake API clients |
 
@@ -66,6 +71,7 @@ Only run it against clusters you are authorized to assess.
 
 - [x] Collector: auth chain, identity/access checks, discovery, paging, metadata-only Secrets
 - [x] Collector hardening: filters, --zip, restart on expired page tokens, namespace fallback, container image
+- [x] Analyzer foundation: graph model, OpenGraph output, structural nodes/edges
 - [ ] Analyzer: RBAC resolution (aggregation, wildcards, escalate/bind/impersonate)
 - [ ] Analyzer: SCC admission logic and node-escape edges
 - [ ] OpenGraph output + BloodHound custom node icons

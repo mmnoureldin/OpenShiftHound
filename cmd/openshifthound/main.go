@@ -27,6 +27,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sort"
 	"strings"
 	"syscall"
@@ -41,6 +42,7 @@ import (
 	"k8s.io/client-go/metadata"
 	"k8s.io/client-go/rest"
 
+	"github.com/mmnoureldin/OpenShiftHound/internal/analyzer"
 	"github.com/mmnoureldin/OpenShiftHound/internal/auth"
 	"github.com/mmnoureldin/OpenShiftHound/internal/collector"
 	"github.com/mmnoureldin/OpenShiftHound/internal/identity"
@@ -76,6 +78,8 @@ func main() {
 		err = runWhoAmI(ctx, os.Args[2:])
 	case "collect":
 		err = runCollect(ctx, os.Args[2:])
+	case "analyze", "analyse":
+		err = runAnalyze(ctx, os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("openshifthound", version)
 	case "help", "-h", "--help":
@@ -108,6 +112,7 @@ Usage:
 Commands:
   whoami    Show the current identity and which resources it may list
   collect   Collect raw cluster data into an output folder
+  analyze   Turn a collection folder into BloodHound OpenGraph JSON
   version   Print the version
 
 Authentication (tried in this order):
@@ -455,6 +460,71 @@ func runCollect(ctx context.Context, args []string) error {
 	if ctx.Err() != nil {
 		return errors.New("interrupted: output is partial (see manifest.json)")
 	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// analyze
+// ---------------------------------------------------------------------------
+
+func runAnalyze(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("analyze", flag.ContinueOnError)
+	verbose := fs.Bool("verbose", false, "debug logging")
+	output := fs.String("output", "", "output file (default: <folder>/openshifthound-graph.json)")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: openshifthound analyze [flags] <collection-folder>")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		fs.Usage()
+		return errors.New("expected exactly one collection folder")
+	}
+	_ = ctx
+	log := newLogger(*verbose)
+	dir := fs.Arg(0)
+
+	col, err := analyzer.Load(dir)
+	if err != nil {
+		return err
+	}
+	log.Info("loaded", "folder", dir, "collectedAs", col.Manifest.Identity.Username,
+		"server", col.Manifest.Server)
+	// A partial collection makes a partial graph; say so once.
+	incomplete := len(col.Manifest.Missing)
+	for _, r := range col.Manifest.Results {
+		if !r.Complete {
+			incomplete++
+		}
+	}
+	if incomplete > 0 {
+		log.Warn("collection has gaps; the graph is a partial view (see manifest.json 'missing')",
+			"gaps", incomplete)
+	}
+
+	g := analyzer.Analyze(col, log)
+
+	out := *output
+	if out == "" {
+		out = filepath.Join(dir, "openshifthound-graph.json")
+	}
+	if err := g.WriteOpenGraph(out); err != nil {
+		return fmt.Errorf("writing graph: %w", err)
+	}
+
+	nodes, edges := g.Stats()
+	nTotal, eTotal := 0, 0
+	for _, c := range nodes {
+		nTotal += c
+	}
+	for _, c := range edges {
+		eTotal += c
+	}
+	log.Info("graph written", "file", out, "nodes", nTotal, "edges", eTotal)
+	fmt.Printf("Wrote %s\n  %d nodes, %d edges\n", out, nTotal, eTotal)
+	fmt.Println("Upload it in BloodHound CE under Administration -> File Ingest.")
 	return nil
 }
 
