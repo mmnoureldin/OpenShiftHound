@@ -25,6 +25,7 @@ OpenShiftHound reads an OpenShift cluster's identities, permissions and workload
 |---|---|
 | [Installation](docs/INSTALL.md) | Prerequisites, building from source, cross-compiling, setting up a read-only service account |
 | [Usage](docs/USAGE.md) | Authentication options, `whoami`, `collect`, flags, output format, troubleshooting |
+| [Roadmap](docs/ROADMAP.md) | Current status and planned phases |
 
 ## Quick start
 
