@@ -42,6 +42,16 @@ func ImageStreamID(namespace, name string) string {
 func RouteID(namespace, name string) string    { return "osh:route:" + nsName(namespace, name) }
 func OperatorID(namespace, name string) string { return "osh:operator:" + nsName(namespace, name) }
 func MachineConfigID(name string) string       { return "osh:machineconfig:" + name }
+func ServiceID(namespace, name string) string  { return "osh:service:" + nsName(namespace, name) }
+
+// AdmissionPolicyID identifies a Kyverno policy or a ValidatingAdmissionPolicy.
+// Namespaced Kyverno Policies pass their namespace; cluster-scoped ones pass "".
+func AdmissionPolicyID(namespace, name string) string {
+	if namespace == "" {
+		return "osh:admissionpolicy:" + name
+	}
+	return "osh:admissionpolicy:" + nsName(namespace, name)
+}
 
 // SubjectID maps an RBAC subject (the thing a RoleBinding points at) to a node
 // ID. OpenShift/Kubernetes subjects have a Kind of User, Group or
