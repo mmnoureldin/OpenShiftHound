@@ -12,7 +12,15 @@
 },
 {
 "metadata": {
-"name": "prod"
+"name": "prod",
+"labels": {
+"pod-security.kubernetes.io/enforce": "restricted"
+}
+}
+},
+{
+"metadata": {
+"name": "openshift-cloud"
 }
 }
 ]

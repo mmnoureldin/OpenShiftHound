@@ -1,0 +1,25 @@
+{
+"group": "kyverno.io",
+"version": "v1",
+"resource": "clusterpolicies",
+"kind": "clusterpolicies",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "require-team-label"
+},
+"spec": {
+"validationFailureAction": "Audit",
+"rules": [
+{
+"name": "team-label",
+"validate": {
+"message": "team label required"
+}
+}
+]
+}
+}
+]
+}

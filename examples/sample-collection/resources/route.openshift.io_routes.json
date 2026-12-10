@@ -1,0 +1,25 @@
+{
+"group": "route.openshift.io",
+"version": "v1",
+"resource": "routes",
+"kind": "routes",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "web",
+"namespace": "prod"
+},
+"spec": {
+"host": "web.apps.sample.example.com",
+"tls": {
+"termination": "edge"
+},
+"to": {
+"kind": "Service",
+"name": "web"
+}
+}
+}
+]
+}

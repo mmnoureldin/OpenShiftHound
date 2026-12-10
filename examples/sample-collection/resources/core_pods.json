@@ -33,6 +33,9 @@
 "namespace": "prod",
 "annotations": {
 "openshift.io/scc": "restricted-v2"
+},
+"labels": {
+"app": "web"
 }
 },
 "spec": {

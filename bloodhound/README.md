@@ -29,7 +29,11 @@ openshifthound analyze examples/sample-collection
 # writes examples/sample-collection/openshifthound-graph.json
 ```
 
-The sample models a small cluster with two deliberate problems: the `dev-leads`
-group is bound to `cluster-admin` (so `alice` reaches Tier Zero), and the `ci`
-`builder` service account may use the `privileged` SCC (so it can escape to a
-node). The Tier Zero path queries should light both up.
+The sample models a small cluster with several deliberate problems: `dev-leads`
+is bound to `cluster-admin` (so `alice` reaches Tier Zero), the `ci` `builder`
+service account may use the `privileged` SCC (so it can escape to a node), an
+exposed Route reaches a `prod` workload, and `ci` has no Pod Security Admission
+label while `prod` enforces `restricted` — so the "create a privileged pod and
+escape" path is live in `ci` and blocked in `prod`. See
+[`../examples/README.md`](../examples/README.md) for the full list, and the Tier
+Zero, exposure and admission queries in [`../queries`](../queries) light them up.

@@ -369,15 +369,34 @@ func TestSampleCollection(t *testing.T) {
 		t.Error("sample: privileged SCC should reach a node")
 	}
 
-	// cluster-admin must be Tier Zero.
-	var adminTZ bool
-	for _, n := range g.Nodes() {
-		if n.ID == graph.ClusterRoleID("cluster-admin") && n.Properties[graph.TierZeroProperty] == graph.TierZeroValue {
-			adminTZ = true
+	// Path 3: external exposure — Route -> Service -> Pod (-> deployer SA).
+	for _, k := range []string{
+		edgeKey(graph.RouteID("prod", "web"), graph.ServiceID("prod", "web"), graph.EdgeRoutesTo),
+		edgeKey(graph.ServiceID("prod", "web"), graph.PodID("prod", "web"), graph.EdgeTargets),
+	} {
+		if !have[k] {
+			t.Errorf("sample missing exposure edge %s", k)
 		}
 	}
-	if !adminTZ {
+
+	props := map[string]map[string]any{}
+	for _, n := range g.Nodes() {
+		props[n.ID] = n.Properties
+	}
+	// cluster-admin must be Tier Zero.
+	if props[graph.ClusterRoleID("cluster-admin")][graph.TierZeroProperty] != graph.TierZeroValue {
 		t.Error("sample: cluster-admin should be Tier Zero")
+	}
+	// Admission: prod is PSA-restricted (privileged blocked); ci is open.
+	if props[graph.NamespaceID("prod")]["blocks_privileged"] != true {
+		t.Error("sample: prod should block privileged pods (PSA restricted)")
+	}
+	if props[graph.NamespaceID("ci")]["privileged_pod_creatable"] != true {
+		t.Error("sample: ci should allow privileged pods (no PSA)")
+	}
+	// The audit-only Kyverno policy is a non-enforcing finding.
+	if props[graph.AdmissionPolicyID("", "require-team-label")]["enforcing"] != false {
+		t.Error("sample: require-team-label should be non-enforcing")
 	}
 }
 

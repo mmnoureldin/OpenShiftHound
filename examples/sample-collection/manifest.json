@@ -17,7 +17,7 @@
       "resource": "namespaces",
       "kind": "namespaces",
       "file": "resources/core_namespaces.json",
-      "count": 2,
+      "count": 3,
       "complete": true
     },
     {
@@ -25,7 +25,7 @@
       "resource": "projects",
       "kind": "projects",
       "file": "resources/project.openshift.io_projects.json",
-      "count": 2,
+      "count": 3,
       "complete": true
     },
     {
@@ -86,6 +86,22 @@
     },
     {
       "group": "",
+      "resource": "services",
+      "kind": "services",
+      "file": "resources/core_services.json",
+      "count": 1,
+      "complete": true
+    },
+    {
+      "group": "route.openshift.io",
+      "resource": "routes",
+      "kind": "routes",
+      "file": "resources/route.openshift.io_routes.json",
+      "count": 1,
+      "complete": true
+    },
+    {
+      "group": "",
       "resource": "secrets",
       "kind": "secrets",
       "file": "resources/core_secrets.json",
@@ -137,6 +153,14 @@
       "resource": "credentialsrequests",
       "kind": "credentialsrequests",
       "file": "resources/cloudcredential.openshift.io_credentialsrequests.json",
+      "count": 1,
+      "complete": true
+    },
+    {
+      "group": "kyverno.io",
+      "resource": "clusterpolicies",
+      "kind": "clusterpolicies",
+      "file": "resources/kyverno.io_clusterpolicies.json",
       "count": 1,
       "complete": true
     }

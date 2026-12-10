@@ -1,0 +1,20 @@
+{
+"group": "",
+"version": "v1",
+"resource": "services",
+"kind": "services",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "web",
+"namespace": "prod"
+},
+"spec": {
+"selector": {
+"app": "web"
+}
+}
+}
+]
+}
