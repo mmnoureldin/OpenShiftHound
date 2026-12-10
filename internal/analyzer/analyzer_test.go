@@ -472,8 +472,9 @@ func TestAdmissionEvaluation(t *testing.T) {
 						"securityContext": map[string]any{"privileged": true}}}}},
 		},
 		"|nodes": {obj("", "node-a", nil)},
-		"kyverno.io|clusterpolicies": {
-			obj("", "disallow-privileged", Object{"spec": map[string]any{
+		// Namespaced Kyverno policy in "locked" only (so "open" stays unprotected).
+		"kyverno.io|policies": {
+			obj("locked", "disallow-privileged", Object{"spec": map[string]any{
 				"validationFailureAction": "Enforce",
 				"rules": []any{map[string]any{"name": "no-priv",
 					"validate": map[string]any{"pattern": map[string]any{
@@ -513,7 +514,7 @@ func TestAdmissionEvaluation(t *testing.T) {
 		}
 	}
 	// Kyverno policy mitigates privileged in the namespaces.
-	if !have[edgeKey(graph.AdmissionPolicyID("", "disallow-privileged"), graph.NamespaceID("locked"), graph.EdgeMitigates)] {
+	if !have[edgeKey(graph.AdmissionPolicyID("locked", "disallow-privileged"), graph.NamespaceID("locked"), graph.EdgeMitigates)] {
 		t.Error("expected a Mitigates edge from the Kyverno policy to locked")
 	}
 	// The running privileged pod in a restricted namespace is flagged.
