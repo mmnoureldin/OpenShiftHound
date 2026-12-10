@@ -78,5 +78,25 @@
     "name": "OSH: Namespaces with no enforcing admission policy",
     "description": "Namespaces that no enforcing Kyverno/VAP policy governs — nothing would stop a dangerous pod there.",
     "query": "MATCH (ns:OSHNamespace) WHERE NOT (:OSHAdmissionPolicy)-[:OSHGoverns]->(ns) RETURN ns"
+  },
+  {
+    "name": "OSH: Namespaces where a privileged pod can be created",
+    "description": "After evaluating PSA labels and enforcing policies: namespaces with no block on privileged pods — the real node-escape-by-creation surface.",
+    "query": "MATCH (ns:OSHNamespace) WHERE ns.privileged_pod_creatable = true RETURN ns"
+  },
+  {
+    "name": "OSH: Who can create a privileged pod and escape to a node",
+    "description": "CanCreatePods into a namespace that does NOT block privileged, combined with use of a node-escaping SCC.",
+    "query": "MATCH (s)-[:OSHCanCreatePods]->(ns:OSHNamespace) WHERE ns.privileged_pod_creatable = true MATCH (s)-[:OSHCanUseSCC]->(scc:OSHSCC {nodeescape:true}) RETURN s, ns, scc LIMIT 500"
+  },
+  {
+    "name": "OSH: Running privileged pods that violate admission policy",
+    "description": "Privileged/host pods in namespaces that now enforce a block — policy drift or an exception worth reviewing.",
+    "query": "MATCH p=(pod:OSHPod)-[e:OSHCanEscapeToNode]->(:OSHNode) WHERE e.admission_conflict = true RETURN p"
+  },
+  {
+    "name": "OSH: What blocks each namespace (mitigations)",
+    "description": "Which policy (or PSA) blocks which control in each namespace.",
+    "query": "MATCH p=(:OSHAdmissionPolicy)-[:OSHMitigates]->(:OSHNamespace) RETURN p LIMIT 500"
   }
 ]

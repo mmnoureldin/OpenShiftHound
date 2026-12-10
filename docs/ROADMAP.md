@@ -68,7 +68,7 @@ Status as of December 2026: the **collector** (Phase 0 included) is complete and
 
 - [x] Route exposure edges: Route -> Service -> Pod -> ServiceAccount (external entry points)
 - [x] Admission-policy awareness: Kyverno ClusterPolicy/Policy and ValidatingAdmissionPolicy nodes with enforcement state and namespace coverage (Governs); queries for non-enforcing policies and uncovered namespaces
-- [ ] Full admission-policy rule evaluation (which specific resources a policy blocks) — coverage/enforcement only for now
+- [x] Admission-rule evaluation: per-namespace block verdict from PSA labels (authoritative) plus enforcing Kyverno/VAP (heuristic); Mitigates edges, blocks_* namespace properties, and admission-aware "create a privileged pod -> escape" reasoning; running pods that violate an enforced policy are flagged
 
 ## Needs your environment
 

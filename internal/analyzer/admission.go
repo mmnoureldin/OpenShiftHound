@@ -18,6 +18,7 @@ import "github.com/mmnoureldin/OpenShiftHound/internal/graph"
 func (b *Builder) admission() {
 	b.kyverno()
 	b.validatingAdmissionPolicies()
+	b.evaluateAdmission() // decide, per namespace, what is actually blocked
 }
 
 func (b *Builder) kyverno() {

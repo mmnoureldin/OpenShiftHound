@@ -456,3 +456,68 @@ func TestExposureAndAdmission(t *testing.T) {
 		t.Error("route should record tls=true")
 	}
 }
+
+func TestAdmissionEvaluation(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces": {
+			{"metadata": map[string]any{"name": "locked",
+				"labels": map[string]any{"pod-security.kubernetes.io/enforce": "restricted"}}},
+			{"metadata": map[string]any{"name": "open"}},
+		},
+		// a privileged pod running in the now-locked namespace (policy drift)
+		"|pods": {
+			{"metadata": map[string]any{"name": "legacy", "namespace": "locked"},
+				"spec": map[string]any{"nodeName": "node-a",
+					"containers": []any{map[string]any{"name": "c",
+						"securityContext": map[string]any{"privileged": true}}}}},
+		},
+		"|nodes": {obj("", "node-a", nil)},
+		"kyverno.io|clusterpolicies": {
+			obj("", "disallow-privileged", Object{"spec": map[string]any{
+				"validationFailureAction": "Enforce",
+				"rules": []any{map[string]any{"name": "no-priv",
+					"validate": map[string]any{"pattern": map[string]any{
+						"spec": map[string]any{"containers": []any{
+							map[string]any{"securityContext": map[string]any{"privileged": false}}}}}}}}}}),
+		},
+	})
+
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+
+	props := map[string]map[string]any{}
+	for _, n := range g.Nodes() {
+		props[n.ID] = n.Properties
+	}
+	locked := props[graph.NamespaceID("locked")]
+	open := props[graph.NamespaceID("open")]
+	if locked["blocks_privileged"] != true || locked["privileged_pod_creatable"] != false {
+		t.Errorf("locked ns should block privileged: %+v", locked)
+	}
+	if locked["psa_enforce"] != "restricted" {
+		t.Errorf("locked ns psa_enforce = %v", locked["psa_enforce"])
+	}
+	if open["blocks_privileged"] != false || open["privileged_pod_creatable"] != true {
+		t.Errorf("open ns should allow privileged pods: %+v", open)
+	}
+
+	have := map[string]bool{}
+	conflict := false
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+		if e.Kind == graph.EdgeCanEscapeToNode && e.Start == graph.PodID("locked", "legacy") && e.Properties["admission_conflict"] == true {
+			conflict = true
+		}
+	}
+	// Kyverno policy mitigates privileged in the namespaces.
+	if !have[edgeKey(graph.AdmissionPolicyID("", "disallow-privileged"), graph.NamespaceID("locked"), graph.EdgeMitigates)] {
+		t.Error("expected a Mitigates edge from the Kyverno policy to locked")
+	}
+	// The running privileged pod in a restricted namespace is flagged.
+	if !conflict {
+		t.Error("expected admission_conflict on the legacy pod's escape edge")
+	}
+}

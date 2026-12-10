@@ -80,7 +80,8 @@ const (
 	EdgeTargets  = "OSHTargets"  // Service -> Pod (selector match)
 
 	// Admission controls
-	EdgeGoverns = "OSHGoverns" // AdmissionPolicy -> Namespace it applies to
+	EdgeGoverns   = "OSHGoverns"   // AdmissionPolicy -> Namespace it applies to
+	EdgeMitigates = "OSHMitigates" // AdmissionPolicy/PSA -> Namespace, blocking a specific control (e.g. privileged)
 )
 
 // TierZeroProperty marks the crown jewels: nodes whose compromise is total
