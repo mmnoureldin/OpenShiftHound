@@ -16,24 +16,26 @@ package graph
 
 // Node kinds. These are the types of thing in an OpenShift cluster we model.
 const (
-	KindBase           = "OSHBase"           // every node also gets this, so "MATCH (n:OSHBase)" selects the whole dataset
-	KindUser           = "OSHUser"           // a human/user.openshift.io User
-	KindGroup          = "OSHGroup"          // a group (incl. virtual groups like system:authenticated)
-	KindServiceAccount = "OSHServiceAccount" // a workload identity
-	KindIdentity       = "OSHIdentity"       // an identity-provider account mapped to a User
-	KindNamespace      = "OSHNamespace"      // a namespace / OpenShift project
-	KindPod            = "OSHPod"            // a running pod
-	KindNode           = "OSHNode"           // a cluster node (escape target)
-	KindSCC            = "OSHSCC"            // a SecurityContextConstraints policy
-	KindClusterRole    = "OSHClusterRole"    // a cluster-wide permission set
-	KindRole           = "OSHRole"           // a namespaced permission set
-	KindSecret         = "OSHSecret"         // a secret (metadata only)
-	KindBuildConfig    = "OSHBuildConfig"    // a build definition (docker/custom builds run privileged)
-	KindImageStream    = "OSHImageStream"    // an internal-registry image
-	KindRoute          = "OSHRoute"          // an externally exposed endpoint
-	KindOperator       = "OSHOperator"       // an installed operator (OLM subscription/CSV)
-	KindMachineConfig  = "OSHMachineConfig"  // node configuration (write => root on nodes)
-	KindCloudIdentity  = "OSHCloudIdentity"  // an AWS/Azure/GCP identity minted for a cluster component
+	KindBase            = "OSHBase"            // every node also gets this, so "MATCH (n:OSHBase)" selects the whole dataset
+	KindUser            = "OSHUser"            // a human/user.openshift.io User
+	KindGroup           = "OSHGroup"           // a group (incl. virtual groups like system:authenticated)
+	KindServiceAccount  = "OSHServiceAccount"  // a workload identity
+	KindIdentity        = "OSHIdentity"        // an identity-provider account mapped to a User
+	KindNamespace       = "OSHNamespace"       // a namespace / OpenShift project
+	KindPod             = "OSHPod"             // a running pod
+	KindNode            = "OSHNode"            // a cluster node (escape target)
+	KindSCC             = "OSHSCC"             // a SecurityContextConstraints policy
+	KindClusterRole     = "OSHClusterRole"     // a cluster-wide permission set
+	KindRole            = "OSHRole"            // a namespaced permission set
+	KindSecret          = "OSHSecret"          // a secret (metadata only)
+	KindBuildConfig     = "OSHBuildConfig"     // a build definition (docker/custom builds run privileged)
+	KindImageStream     = "OSHImageStream"     // an internal-registry image
+	KindRoute           = "OSHRoute"           // an externally exposed endpoint
+	KindOperator        = "OSHOperator"        // an installed operator (OLM subscription/CSV)
+	KindMachineConfig   = "OSHMachineConfig"   // node configuration (write => root on nodes)
+	KindCloudIdentity   = "OSHCloudIdentity"   // an AWS/Azure/GCP identity minted for a cluster component
+	KindService         = "OSHService"         // a Service fronting pods (what a Route points at)
+	KindAdmissionPolicy = "OSHAdmissionPolicy" // a Kyverno policy or ValidatingAdmissionPolicy (a control, not a target)
 )
 
 // Edge kinds. Each describes a relationship an attacker could use, or plain
@@ -72,6 +74,13 @@ const (
 	EdgeCanInstallOperator = "OSHCanInstallOperator" // subject -> Namespace/Operator via OLM
 	EdgeCanWriteNodeConfig = "OSHCanWriteNodeConfig" // subject -> MachineConfig/Node (root on nodes)
 	EdgeCanMintCloudCred   = "OSHCanMintCloudCred"   // subject/component -> CloudIdentity
+
+	// Exposure (Routes -> Services -> Pods): external reachability
+	EdgeRoutesTo = "OSHRoutesTo" // Route -> Service (external entry point)
+	EdgeTargets  = "OSHTargets"  // Service -> Pod (selector match)
+
+	// Admission controls
+	EdgeGoverns = "OSHGoverns" // AdmissionPolicy -> Namespace it applies to
 )
 
 // TierZeroProperty marks the crown jewels: nodes whose compromise is total

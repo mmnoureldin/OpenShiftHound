@@ -98,6 +98,13 @@ var DefaultTargets = []Target{
 	{Group: "admissionregistration.k8s.io", Resource: "mutatingwebhookconfigurations", Why: "can rewrite any object on creation"},
 	{Group: "admissionregistration.k8s.io", Resource: "validatingwebhookconfigurations", Why: "admission controls in place"},
 
+	// Admission policies (controls, not targets). Knowing whether they are
+	// enforcing tells us whether a dangerous path would actually be blocked.
+	{Group: "admissionregistration.k8s.io", Resource: "validatingadmissionpolicies", Why: "built-in admission policies (enforcing or audit?)"},
+	{Group: "admissionregistration.k8s.io", Resource: "validatingadmissionpolicybindings", Why: "which namespaces an admission policy is enforced in"},
+	{Group: "kyverno.io", Resource: "clusterpolicies", Why: "Kyverno cluster policies (enforcing or audit?)"},
+	{Group: "kyverno.io", Resource: "policies", Why: "Kyverno namespaced policies"},
+
 	// --------------------------------------------------------------- Cloud ---
 	// The Cloud Credential Operator turns CredentialsRequests into cloud
 	// secrets: the bridge from OpenShift to AWS/Azure/GCP identities.

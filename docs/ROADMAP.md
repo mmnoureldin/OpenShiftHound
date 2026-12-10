@@ -8,7 +8,7 @@ Status as of December 2026: the **collector** (Phase 0 included) is complete and
 - Authentication: `--server` + token (or `OPENSHIFTHOUND_TOKEN`), then in-cluster service account, then kubeconfig
 - Identity check (SelfSubjectReview) and per-resource access check (SelfSubjectAccessReview)
 - API discovery; missing APIs recorded instead of failing
-- 40 resource types, paged and streamed to disk, collected in parallel
+- 44 resource types, paged and streamed to disk, collected in parallel
 - Secrets collected as metadata only; `managedFields` and last-applied annotation stripped
 - `manifest.json` describing identity, access, gaps and per-resource completeness
 - Read-only RBAC manifest, Makefile, CI, install and usage guides
@@ -63,6 +63,12 @@ Status as of December 2026: the **collector** (Phase 0 included) is complete and
 - [x] Test lab manifests covering each relationship type (deploy/lab)
 - [x] End-to-end analyzer test over a sample dataset (CI); on-cluster run under "Needs your environment"
 - [x] Release automation: goreleaser binaries + ghcr.io image on tag (push a v0.1.0 tag to cut the first release)
+
+## Parity work (vs OpenShiftGrapher)
+
+- [x] Route exposure edges: Route -> Service -> Pod -> ServiceAccount (external entry points)
+- [x] Admission-policy awareness: Kyverno ClusterPolicy/Policy and ValidatingAdmissionPolicy nodes with enforcement state and namespace coverage (Governs); queries for non-enforcing policies and uncovered namespaces
+- [ ] Full admission-policy rule evaluation (which specific resources a policy blocks) — coverage/enforcement only for now
 
 ## Needs your environment
 

@@ -17,6 +17,8 @@
     "OSHRoute":          { "icon": { "type": "font-awesome", "name": "route",           "color": "#3498DB" } },
     "OSHOperator":       { "icon": { "type": "font-awesome", "name": "cogs",            "color": "#E84393" } },
     "OSHMachineConfig":  { "icon": { "type": "font-awesome", "name": "microchip",       "color": "#CB4335" } },
-    "OSHCloudIdentity":  { "icon": { "type": "font-awesome", "name": "cloud",           "color": "#F39C12" } }
+    "OSHCloudIdentity":  { "icon": { "type": "font-awesome", "name": "cloud",           "color": "#F39C12" } },
+    "OSHService":        { "icon": { "type": "font-awesome", "name": "network-wired",   "color": "#2ECC71" } },
+    "OSHAdmissionPolicy":{ "icon": { "type": "font-awesome", "name": "gavel",           "color": "#95A5A6" } }
   }
 }

@@ -58,5 +58,25 @@
     "name": "OSH: Who can trigger privileged builds",
     "description": "Docker/Custom strategy builds run as privileged build pods.",
     "query": "MATCH p=(s)-[:OSHCanTriggerBuild]->(:OSHBuildConfig)-[:OSHCanEscapeToNode]->(:OSHNode) RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH: External entry points reaching Tier Zero",
+    "description": "From an exposed Route, through its Service and Pod, to the workload identity and onward to a crown jewel.",
+    "query": "MATCH p=shortestPath((r:OSHRoute)-[:OSHRoutesTo|OSHTargets|OSHRunsAs|OSHHasRole|OSHCanUseSCC|OSHCanEscapeToNode|OSHMemberOf|OSHCanReadSecret|OSHCanGetToken*1..10]->(t)) WHERE t.system_tags CONTAINS 'admin_tier_0' RETURN p LIMIT 100"
+  },
+  {
+    "name": "OSH: What a Route exposes",
+    "description": "Each external Route, the Service it hits, and the pods (and their service accounts) behind it.",
+    "query": "MATCH p=(r:OSHRoute)-[:OSHRoutesTo]->(:OSHService)-[:OSHTargets]->(:OSHPod)-[:OSHRunsAs]->(:OSHServiceAccount) RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH: Admission policies not enforcing",
+    "description": "Kyverno/VAP policies in audit or warn mode — present but blocking nothing.",
+    "query": "MATCH (p:OSHAdmissionPolicy) WHERE p.enforcing = false RETURN p"
+  },
+  {
+    "name": "OSH: Namespaces with no enforcing admission policy",
+    "description": "Namespaces that no enforcing Kyverno/VAP policy governs — nothing would stop a dangerous pod there.",
+    "query": "MATCH (ns:OSHNamespace) WHERE NOT (:OSHAdmissionPolicy)-[:OSHGoverns]->(ns) RETURN ns"
   }
 ]

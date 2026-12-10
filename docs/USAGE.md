@@ -82,7 +82,7 @@ clusterroles.rbac.authorization.k8s.io                 yes       RBAC: allowed b
 securitycontextconstraints.security.openshift.io       yes       ...
 machineconfigs.machineconfiguration.openshift.io       no
 ...
-38 of 40 resource types listable cluster-wide.
+42 of 44 resource types listable cluster-wide.
 ```
 
 `--json` prints the same information as JSON.
@@ -123,11 +123,11 @@ Progress is logged to stderr:
 
 ```
 level=INFO msg=authenticated user=system:serviceaccount:openshifthound:openshifthound auth=kubeconfig ...
-level=INFO msg=collecting resourceTypes=38 output=openshifthound-api.cluster.example.com-20261209T105200Z
+level=INFO msg=collecting resourceTypes=42 output=openshifthound-api.cluster.example.com-20261209T105200Z
 level=INFO msg=collected resource=securitycontextconstraints.security.openshift.io objects=9 pages=1
 level=INFO msg=collected resource=pods objects=812 pages=2
 ...
-level=INFO msg=done complete=38/38 objects=15432 notCollected=2 output=...
+level=INFO msg=done complete=42/42 objects=15432 notCollected=2 output=...
 ```
 
 ### Low-privilege accounts (namespace fallback)

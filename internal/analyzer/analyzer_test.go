@@ -380,3 +380,79 @@ func TestSampleCollection(t *testing.T) {
 		t.Error("sample: cluster-admin should be Tier Zero")
 	}
 }
+
+func TestExposureAndAdmission(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces": {obj("", "ci", nil)},
+		"|pods": {
+			{"metadata": map[string]any{"name": "web-1", "namespace": "ci",
+				"labels": map[string]any{"app": "web"}},
+				"spec": map[string]any{"serviceAccountName": "web-sa", "nodeName": "node-a"}},
+		},
+		"|services": {
+			{"metadata": map[string]any{"name": "web", "namespace": "ci"},
+				"spec": map[string]any{"selector": map[string]any{"app": "web"}}},
+		},
+		"route.openshift.io|routes": {
+			{"metadata": map[string]any{"name": "web", "namespace": "ci"},
+				"spec": map[string]any{"host": "web.apps.example.com",
+					"tls": map[string]any{"termination": "edge"},
+					"to":  map[string]any{"kind": "Service", "name": "web"}}},
+		},
+		"kyverno.io|clusterpolicies": {
+			obj("", "require-non-root", Object{"spec": map[string]any{"validationFailureAction": "Enforce"}}),
+			obj("", "audit-only", Object{"spec": map[string]any{"validationFailureAction": "Audit"}}),
+		},
+		"admissionregistration.k8s.io|validatingadmissionpolicies": {
+			obj("", "deny-privileged", Object{"spec": map[string]any{"failurePolicy": "Fail"}}),
+		},
+		"admissionregistration.k8s.io|validatingadmissionpolicybindings": {
+			obj("", "deny-privileged-binding", Object{"spec": map[string]any{
+				"policyName": "deny-privileged", "validationActions": []any{"Deny"}}}),
+		},
+	})
+
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	have := map[string]bool{}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+
+	// Exposure chain: Route -> Service -> Pod (and Pod -RunsAs-> SA from structural).
+	must := []string{
+		edgeKey(graph.RouteID("ci", "web"), graph.ServiceID("ci", "web"), graph.EdgeRoutesTo),
+		edgeKey(graph.ServiceID("ci", "web"), graph.PodID("ci", "web-1"), graph.EdgeTargets),
+		edgeKey(graph.PodID("ci", "web-1"), graph.ServiceAccountID("ci", "web-sa"), graph.EdgeRunsAs),
+		// enforcing policies govern the namespace
+		edgeKey(graph.AdmissionPolicyID("", "require-non-root"), graph.NamespaceID("ci"), graph.EdgeGoverns),
+		edgeKey(graph.AdmissionPolicyID("", "deny-privileged"), graph.NamespaceID("ci"), graph.EdgeGoverns),
+	}
+	for _, k := range must {
+		if !have[k] {
+			t.Errorf("missing edge %s", k)
+		}
+	}
+	// Audit-only policy does NOT govern (not enforcing).
+	if have[edgeKey(graph.AdmissionPolicyID("", "audit-only"), graph.NamespaceID("ci"), graph.EdgeGoverns)] {
+		t.Error("audit-only policy should not have a Governs edge")
+	}
+
+	// Node property checks.
+	props := map[string]map[string]any{}
+	for _, n := range g.Nodes() {
+		props[n.ID] = n.Properties
+	}
+	if props[graph.AdmissionPolicyID("", "audit-only")]["enforcing"] != false {
+		t.Error("audit-only should be enforcing=false")
+	}
+	if props[graph.AdmissionPolicyID("", "require-non-root")]["enforcing"] != true {
+		t.Error("require-non-root should be enforcing=true")
+	}
+	if props[graph.RouteID("ci", "web")]["tls"] != true {
+		t.Error("route should record tls=true")
+	}
+}

@@ -80,6 +80,7 @@ MIT — see [LICENSE](LICENSE). Run it only against clusters you are authorized 
 - [x] Analyzer: RBAC resolution (wildcards, escalate/bind/impersonate, virtual groups)
 - [x] Analyzer: SCC usage and node-escape edges
 - [x] Analyzer: OpenShift paths (builds, images, OLM, MachineConfigs, webhooks, cloud creds) and Tier Zero
+- [x] Analyzer: Route exposure (Route -> Service -> Pod -> SA) and admission-policy coverage (Kyverno, ValidatingAdmissionPolicy)
 - [x] OpenGraph output + BloodHound custom node icons
 - [x] Saved Cypher queries for common questions
 - [ ] Offline import of `oc get -o json` dumps

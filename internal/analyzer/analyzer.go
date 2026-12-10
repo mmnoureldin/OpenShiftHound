@@ -38,6 +38,8 @@ func Analyze(col *Collection, log *slog.Logger) *graph.Graph {
 	b.rbac()       // Phase 2
 	b.scc()        // Phase 3
 	b.openshift()  // Phase 4
+	b.exposure()   // Routes -> Services -> Pods (external reachability)
+	b.admission()  // Kyverno / ValidatingAdmissionPolicy coverage
 	b.tierZero()   // Phase 4
 
 	return b.g
