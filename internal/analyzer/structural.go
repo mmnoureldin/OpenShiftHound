@@ -145,14 +145,20 @@ func (b *Builder) pods() {
 		if sa == "" {
 			sa = "default"
 		}
-		b.g.AddNode(id, graph.KindPod, nm, map[string]any{
+		props := map[string]any{
 			"namespace":   ns,
 			"hostpid":     boolField(o, "spec", "hostPID"),
 			"hostnetwork": boolField(o, "spec", "hostNetwork"),
 			"hostipc":     boolField(o, "spec", "hostIPC"),
 			"scc":         annotation(o, "openshift.io/scc"), // the SCC that admitted this pod
 			"privileged":  podHasPrivilegedContainer(o),
-		})
+		}
+		// Record the SA-token automount choice only when the pod sets it
+		// explicitly; unset means it inherits the SA/default (usually on).
+		if v, set := boolSet(o, "spec", "automountServiceAccountToken"); set {
+			props["automounttoken"] = v
+		}
+		b.g.AddNode(id, graph.KindPod, nm, props)
 		b.contains(ns, id)
 
 		// Runs as a service account: the pod can use that SA's token.

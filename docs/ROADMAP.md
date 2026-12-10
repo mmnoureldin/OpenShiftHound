@@ -70,7 +70,15 @@ Status as of December 2026: the **collector** (Phase 0 included) is complete and
 - [x] Admission-policy awareness: Kyverno ClusterPolicy/Policy and ValidatingAdmissionPolicy nodes with enforcement state and namespace coverage (Governs); queries for non-enforcing policies and uncovered namespaces
 - [x] Admission-rule evaluation: per-namespace block verdict from PSA labels (authoritative) plus enforcing Kyverno/VAP (heuristic); Mitigates edges, blocks_* namespace properties, and admission-aware "create a privileged pod -> escape" reasoning; running pods that violate an enforced policy are flagged
 
-## Needs your environment
+## Pen-test guide coverage (asfaleia OpenShift guide)
+
+- [x] Broadened container-escape primitives: hostPath, CRI-O/containerd socket mounts, host namespaces, CAP_SYS_ADMIN-class capabilities (pod and SCC)
+- [x] run-level 0/1 namespace exemption and PSA label-sync-disabled signal
+- [x] Control-plane secrets (etcd/apiserver/config/ingress, kubeadmin) as Tier Zero
+- [x] Insecure (no-TLS) route flag; BuildConfig edit (update/patch) as a build path; automount-token signal
+- [ ] Posture-only, out of scope for the graph: image signature enforcement, build-log secret leakage, runtime detection (Falco/RHACS), CIS/kube-bench
+
+
 
 These need a real cluster or a running BloodHound instance, so they can't be completed from a development workspace alone. They are tracked here instead of blocking a phase.
 

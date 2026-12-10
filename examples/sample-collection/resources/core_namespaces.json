@@ -20,7 +20,20 @@
 },
 {
 "metadata": {
+"name": "legacy",
+"labels": {
+"openshift.io/run-level": "0"
+}
+}
+},
+{
+"metadata": {
 "name": "openshift-cloud"
+}
+},
+{
+"metadata": {
+"name": "openshift-etcd"
 }
 }
 ]

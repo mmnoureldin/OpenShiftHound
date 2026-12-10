@@ -28,6 +28,10 @@ each class of finding shows up:
 | Non-enforcing policy | a Kyverno `ClusterPolicy` in Audit mode (`require-team-label`) |
 | External exposure | Route `web` → Service `web` → Pod `web` → service account `deployer` in `prod` |
 | Cloud bridge | a `CredentialsRequest` whose secret (`aws-creds`) maps to a cloud identity (Tier Zero) |
+| SCC/PSA exemption | `legacy` is labelled `openshift.io/run-level: 0`, so privileged pods are creatable there regardless of any policy |
+| Non-privileged escape | pod `node-agent` in `ci` escapes via a mounted CRI-O socket + `CAP_SYS_ADMIN`, without `privileged` |
+| Control-plane secret | a secret in `openshift-etcd` is marked Tier Zero |
+| Insecure route | `legacy-web` has no TLS block (cleartext exposure) |
 
 The contrast between `ci` (open) and `prod` (PSA-restricted) is what the
 admission-aware queries key on: the "create a privileged pod and escape" path is

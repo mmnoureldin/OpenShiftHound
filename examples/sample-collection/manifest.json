@@ -17,7 +17,7 @@
       "resource": "namespaces",
       "kind": "namespaces",
       "file": "resources/core_namespaces.json",
-      "count": 3,
+      "count": 5,
       "complete": true
     },
     {
@@ -25,7 +25,7 @@
       "resource": "projects",
       "kind": "projects",
       "file": "resources/project.openshift.io_projects.json",
-      "count": 3,
+      "count": 5,
       "complete": true
     },
     {
@@ -41,7 +41,7 @@
       "resource": "serviceaccounts",
       "kind": "serviceaccounts",
       "file": "resources/core_serviceaccounts.json",
-      "count": 3,
+      "count": 4,
       "complete": true
     },
     {
@@ -81,7 +81,7 @@
       "resource": "pods",
       "kind": "pods",
       "file": "resources/core_pods.json",
-      "count": 2,
+      "count": 3,
       "complete": true
     },
     {
@@ -97,7 +97,7 @@
       "resource": "routes",
       "kind": "routes",
       "file": "resources/route.openshift.io_routes.json",
-      "count": 1,
+      "count": 2,
       "complete": true
     },
     {
@@ -105,7 +105,7 @@
       "resource": "secrets",
       "kind": "secrets",
       "file": "resources/core_secrets.json",
-      "count": 2,
+      "count": 3,
       "complete": true
     },
     {

@@ -58,6 +58,24 @@ func (b *Builder) evaluateAdmission() {
 		return prot[ns]
 	}
 
+	// 0. Namespaces exempt from SCC and Pod Security enforcement. The
+	//    openshift.io/run-level: 0|1 label turns BOTH off, so privileged pods
+	//    are creatable there no matter what any PSA label or policy says. We
+	//    record this and, at verdict time, force the namespace to "not blocked".
+	exempt := map[string]string{} // ns -> run-level value
+	for _, group := range [][2]string{{"", "namespaces"}, {"project.openshift.io", "projects"}} {
+		for _, o := range b.col.Get(group[0], group[1]) {
+			labels := labelsOf(o)
+			if rl := labels["openshift.io/run-level"]; rl == "0" || rl == "1" {
+				exempt[name(o)] = rl
+			}
+			if labels["security.openshift.io/scc.podSecurityLabelSync"] == "false" {
+				b.g.AddNode(graph.NamespaceID(name(o)), graph.KindNamespace, name(o), nil).
+					Properties["psa_label_sync"] = false
+			}
+		}
+	}
+
 	// 1. Pod Security Admission from namespace/project labels (authoritative).
 	for _, group := range [][2]string{{"", "namespaces"}, {"project.openshift.io", "projects"}} {
 		for _, o := range b.col.Get(group[0], group[1]) {
@@ -68,7 +86,7 @@ func (b *Builder) evaluateAdmission() {
 			}
 			node := b.g.AddNode(graph.NamespaceID(ns), graph.KindNamespace, ns, nil)
 			node.Properties["psa_enforce"] = lvl
-			if lvl == "baseline" || lvl == "restricted" {
+			if (lvl == "baseline" || lvl == "restricted") && exempt[ns] == "" {
 				c := get(ns)
 				c.privileged, c.hostNS, c.hostPath = true, true, true
 				for _, ctl := range []string{"privileged", "hostNamespaces", "hostPath"} {
@@ -111,9 +129,15 @@ func (b *Builder) evaluateAdmission() {
 		}
 	}
 
-	// 3. Write the verdict onto each namespace node.
+	// 3. Write the verdict onto each namespace node. An exempt namespace
+	//    (run-level 0/1) overrides everything to "not blocked".
 	for ns, c := range prot {
 		n := b.g.AddNode(graph.NamespaceID(ns), graph.KindNamespace, ns, nil)
+		if rl, ok := exempt[ns]; ok {
+			c = &controls{} // enforcement is off here
+			n.Properties["psa_exempt"] = true
+			n.Properties["run_level"] = rl
+		}
 		n.Properties["blocks_privileged"] = c.privileged
 		n.Properties["blocks_host_namespaces"] = c.hostNS
 		n.Properties["blocks_host_path"] = c.hostPath
@@ -121,14 +145,25 @@ func (b *Builder) evaluateAdmission() {
 		n.Properties["privileged_pod_creatable"] = !c.privileged
 	}
 
-	// 4. Flag running pods that escape to a node in a namespace that now blocks
-	//    privileged — they predate the policy or use an exception.
+	// 4. Flag running pods whose escape reason the namespace now blocks — they
+	//    predate the policy or use an exception (not applicable to exempt namespaces).
 	for _, o := range b.col.Get("", "pods") {
 		ns, nm := namespace(o), name(o)
-		if prot[ns] == nil || !prot[ns].privileged {
+		if prot[ns] == nil || exempt[ns] != "" {
 			continue
 		}
-		if !(boolField(o, "spec", "hostPID") || podHasPrivilegedContainer(o)) {
+		conflict := false
+		for _, reason := range podEscapeReasons(o) {
+			switch escapeControl(reason) {
+			case "privileged":
+				conflict = conflict || prot[ns].privileged
+			case "hostNamespaces":
+				conflict = conflict || prot[ns].hostNS
+			case "hostPath":
+				conflict = conflict || prot[ns].hostPath
+			}
+		}
+		if !conflict {
 			continue
 		}
 		podID := graph.PodID(ns, nm)
@@ -136,6 +171,12 @@ func (b *Builder) evaluateAdmission() {
 			b.g.AddEdge(podID, graph.NodeID(node), graph.EdgeCanEscapeToNode, map[string]any{"admission_conflict": true})
 		}
 	}
+}
+
+// labelsOf returns an object's metadata labels (nil if none).
+func labelsOf(o Object) map[string]string {
+	m, _, _ := unstructured.NestedStringMap(o, "metadata", "labels")
+	return m
 }
 
 // psaEnforceLevel returns the namespace's Pod Security Admission enforce level

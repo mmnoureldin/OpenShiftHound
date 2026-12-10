@@ -98,5 +98,25 @@
     "name": "OSH: What blocks each namespace (mitigations)",
     "description": "Which policy (or PSA) blocks which control in each namespace.",
     "query": "MATCH p=(:OSHAdmissionPolicy)-[:OSHMitigates]->(:OSHNamespace) RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH: SCC/PSA-exempt namespaces (run-level)",
+    "description": "Namespaces labelled openshift.io/run-level 0 or 1 — exempt from SCC and Pod Security, so privileged pods are always creatable.",
+    "query": "MATCH (ns:OSHNamespace) WHERE ns.psa_exempt = true RETURN ns"
+  },
+  {
+    "name": "OSH: Who can read a Tier Zero / control-plane secret",
+    "description": "Paths to crown-jewel secrets (etcd, kube-apiserver, kubeadmin, router certs, ...).",
+    "query": "MATCH p=(s)-[:OSHCanReadSecret]->(sec:OSHSecret) WHERE sec.system_tags CONTAINS 'admin_tier_0' RETURN p LIMIT 200"
+  },
+  {
+    "name": "OSH: Insecure (cleartext) Routes",
+    "description": "Externally exposed Routes with no TLS block.",
+    "query": "MATCH (r:OSHRoute) WHERE r.insecure = true RETURN r"
+  },
+  {
+    "name": "OSH: Pods escaping via host mounts or capabilities",
+    "description": "Node-escape edges annotated with why (hostPath, runtime-socket, cap:SYS_ADMIN, hostNetwork, ...).",
+    "query": "MATCH p=(:OSHPod)-[e:OSHCanEscapeToNode]->(:OSHNode) WHERE e.via CONTAINS 'cap:' OR e.via CONTAINS 'hostPath' OR e.via CONTAINS 'runtime-socket' OR e.via CONTAINS 'hostNetwork' RETURN p LIMIT 500"
   }
 ]

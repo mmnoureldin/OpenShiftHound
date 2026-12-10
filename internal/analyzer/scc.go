@@ -1,6 +1,10 @@
 package analyzer
 
-import "github.com/mmnoureldin/OpenShiftHound/internal/graph"
+import (
+	"strings"
+
+	"github.com/mmnoureldin/OpenShiftHound/internal/graph"
+)
 
 // scc is Phase 3: who can run a pod under which SecurityContextConstraints, and
 // which of those lead to node compromise.
@@ -25,28 +29,27 @@ func (b *Builder) scc() {
 	b.podsUnderSCC(dangerous)
 }
 
-// sccNodesAndEscape (re)reads each SCC's privilege flags, marks the dangerous
-// ones, and draws SCC -> Node escape edges for them. Returns the danger map.
+// sccNodesAndEscape (re)reads each SCC's privilege settings, marks the
+// dangerous ones, and draws SCC -> Node escape edges for them. Returns the
+// danger map.
 func (b *Builder) sccNodesAndEscape() map[string]bool {
 	dangerous := map[string]bool{}
 	nodeNames := b.nodeNames()
 	for _, o := range b.col.Get("security.openshift.io", "securitycontextconstraints") {
 		scc := name(o)
-		bad := boolField(o, "allowPrivilegedContainer") ||
-			boolField(o, "allowHostPID") ||
-			boolField(o, "allowHostIPC") ||
-			boolField(o, "allowHostNetwork") ||
-			boolField(o, "allowHostDirVolumePlugin")
-		dangerous[scc] = bad
-		if !bad {
+		reasons := sccEscapeReasons(o)
+		dangerous[scc] = len(reasons) > 0
+		if len(reasons) == 0 {
 			continue
 		}
 		sccID := graph.SCCID(scc)
-		b.g.AddNode(sccID, graph.KindSCC, scc, map[string]any{"nodeescape": true})
+		b.g.AddNode(sccID, graph.KindSCC, scc, map[string]any{
+			"nodeescape": true, "escapereasons": strings.Join(reasons, ","),
+		})
 		// A pod under this SCC can land on any schedulable node; connect to all.
 		for _, n := range nodeNames {
 			b.g.AddEdge(sccID, graph.NodeID(n), graph.EdgeCanEscapeToNode,
-				map[string]any{"via": "privileged pod"})
+				map[string]any{"via": strings.Join(reasons, ",")})
 		}
 	}
 	return dangerous
@@ -112,15 +115,20 @@ func (b *Builder) podsUnderSCC(dangerous map[string]bool) {
 			b.g.AddNode(graph.SCCID(scc), graph.KindSCC, scc, nil)
 			b.g.AddEdge(podID, graph.SCCID(scc), graph.EdgeCanUseSCC, map[string]any{"admitted": true})
 		}
-		escapes := dangerous[scc] || boolField(o, "spec", "hostPID") || podHasPrivilegedContainer(o)
-		if !escapes {
+		reasons := podEscapeReasons(o)
+		if len(reasons) == 0 && !dangerous[scc] {
 			continue
 		}
+		via := strings.Join(reasons, ",")
+		if via == "" {
+			via = "dangerous SCC"
+		}
+		props := map[string]any{"via": via}
 		if node := str(o, "spec", "nodeName"); node != "" {
-			b.g.AddEdge(podID, graph.NodeID(node), graph.EdgeCanEscapeToNode, nil)
+			b.g.AddEdge(podID, graph.NodeID(node), graph.EdgeCanEscapeToNode, props)
 		} else {
 			for _, n := range nodeNames {
-				b.g.AddEdge(podID, graph.NodeID(n), graph.EdgeCanEscapeToNode, nil)
+				b.g.AddEdge(podID, graph.NodeID(n), graph.EdgeCanEscapeToNode, props)
 			}
 		}
 	}

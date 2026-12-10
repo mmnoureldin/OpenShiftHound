@@ -20,6 +20,19 @@
 "name": "web"
 }
 }
+},
+{
+"metadata": {
+"name": "legacy-web",
+"namespace": "prod"
+},
+"spec": {
+"host": "legacy.apps.sample.example.com",
+"to": {
+"kind": "Service",
+"name": "web"
+}
+}
 }
 ]
 }

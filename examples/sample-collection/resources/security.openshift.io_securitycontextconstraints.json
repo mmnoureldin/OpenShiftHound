@@ -11,6 +11,9 @@
 },
 "allowPrivilegedContainer": true,
 "allowHostPID": true,
+"allowedCapabilities": [
+"*"
+],
 "users": [
 "system:serviceaccount:ci:builder"
 ],

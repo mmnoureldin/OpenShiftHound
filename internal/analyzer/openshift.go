@@ -43,9 +43,15 @@ func (b *Builder) builds() {
 	// Who can start a build? create on build.openshift.io builds, or on the
 	// buildconfigs/instantiate subresource.
 	b.forGrants(func(subID, scope string, r rbacRule) {
-		if !(r.AllowsVerb("create") &&
+		// Starting a build (create builds / buildconfigs/instantiate) OR editing
+		// a BuildConfig (create/update/patch buildconfigs — which lets you change
+		// its source or base image) both lead to running the build pod.
+		start := r.AllowsVerb("create") &&
 			(r.AllowsResource("build.openshift.io", "builds") ||
-				r.AllowsResource("build.openshift.io", "buildconfigs/instantiate"))) {
+				r.AllowsResource("build.openshift.io", "buildconfigs/instantiate"))
+		edit := (r.AllowsVerb("create") || r.AllowsVerb("update") || r.AllowsVerb("patch")) &&
+			r.AllowsResource("build.openshift.io", "buildconfigs")
+		if !start && !edit {
 			return
 		}
 		for _, ns := range b.scopeNamespaces(scope) {

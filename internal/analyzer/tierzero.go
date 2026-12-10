@@ -33,6 +33,33 @@ func (b *Builder) tierZero() {
 	for _, o := range b.col.Get("cloudcredential.openshift.io", "credentialsrequests") {
 		b.g.MarkTierZero(graph.CloudIdentityID(name(o)))
 	}
+
+	// Control-plane secrets: reading these is cluster compromise (etcd
+	// encryption keys, kube-apiserver certs, the kubeadmin password...).
+	for _, o := range b.col.Get("", "secrets") {
+		ns, nm := namespace(o), name(o)
+		if controlPlaneNamespaces[ns] {
+			b.g.MarkTierZero(graph.SecretID(ns, nm))
+		}
+		// The kubeadmin bootstrap secret should be removed after install; flag it.
+		if ns == "kube-system" && nm == "kubeadmin" {
+			n := b.g.AddNode(graph.SecretID(ns, nm), graph.KindSecret, nm, map[string]any{"kubeadmin_present": true})
+			n.Properties[graph.TierZeroProperty] = graph.TierZeroValue
+		}
+	}
+}
+
+// controlPlaneNamespaces hold secrets whose disclosure compromises the whole
+// cluster. Reading any of them is treated as reaching Tier Zero.
+var controlPlaneNamespaces = map[string]bool{
+	"kube-system":              true,
+	"openshift-etcd":           true,
+	"openshift-config":         true,
+	"openshift-config-managed": true,
+	"openshift-kube-apiserver": true,
+	"openshift-authentication": true,
+	"openshift-ingress":        true, // default router wildcard cert
+	"openshift-machine-api":    true,
 }
 
 // clusterRoleIsAdmin reports whether a ClusterRole has a rule granting every

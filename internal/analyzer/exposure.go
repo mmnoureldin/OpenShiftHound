@@ -70,6 +70,7 @@ func (b *Builder) routes() {
 			"namespace":  ns,
 			"host":       str(o, "spec", "host"),
 			"tls":        tlsSet,
+			"insecure":   !tlsSet, // no TLS block: served over cleartext HTTP
 			"entrypoint": true,
 		})
 		b.contains(ns, id)

@@ -82,6 +82,7 @@ MIT — see [LICENSE](LICENSE). Run it only against clusters you are authorized 
 - [x] Analyzer: OpenShift paths (builds, images, OLM, MachineConfigs, webhooks, cloud creds) and Tier Zero
 - [x] Analyzer: Route exposure (Route -> Service -> Pod -> SA) and admission-policy coverage (Kyverno, ValidatingAdmissionPolicy)
 - [x] Analyzer: admission-rule evaluation (Pod Security Admission + Kyverno/VAP) deciding which namespaces actually block privileged pods
+- [x] Analyzer: broadened node escape (host namespaces, hostPath, CRI-O socket, CAP_SYS_ADMIN-class caps), run-level/PSA exemptions, control-plane secrets as Tier Zero, insecure-route and build-edit detection
 - [x] OpenGraph output + BloodHound custom node icons
 - [x] Saved Cypher queries for common questions
 - [ ] Offline import of `oc get -o json` dumps

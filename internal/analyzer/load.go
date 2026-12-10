@@ -108,6 +108,13 @@ func boolField(o Object, fields ...string) bool {
 	return b
 }
 
+// boolSet reads a nested bool and reports whether it was actually present, so
+// callers can tell "false" apart from "unset" (which often means a default).
+func boolSet(o Object, fields ...string) (val, found bool) {
+	val, found, _ = unstructured.NestedBool(o, fields...)
+	return val, found
+}
+
 // strings reads a nested []string, nil if absent or not a string list.
 func strings_(o Object, fields ...string) []string {
 	s, _, _ := unstructured.NestedStringSlice(o, fields...)

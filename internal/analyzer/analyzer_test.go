@@ -398,6 +398,16 @@ func TestSampleCollection(t *testing.T) {
 	if props[graph.AdmissionPolicyID("", "require-team-label")]["enforcing"] != false {
 		t.Error("sample: require-team-label should be non-enforcing")
 	}
+	// legacy is run-level exempt; openshift-etcd secret is Tier Zero; legacy-web route is insecure.
+	if props[graph.NamespaceID("legacy")]["psa_exempt"] != true {
+		t.Error("sample: legacy should be run-level exempt")
+	}
+	if props[graph.SecretID("openshift-etcd", "encryption-config")][graph.TierZeroProperty] != graph.TierZeroValue {
+		t.Error("sample: openshift-etcd secret should be Tier Zero")
+	}
+	if props[graph.RouteID("prod", "legacy-web")]["insecure"] != true {
+		t.Error("sample: legacy-web route should be insecure")
+	}
 }
 
 func TestExposureAndAdmission(t *testing.T) {
@@ -539,5 +549,70 @@ func TestAdmissionEvaluation(t *testing.T) {
 	// The running privileged pod in a restricted namespace is flagged.
 	if !conflict {
 		t.Error("expected admission_conflict on the legacy pod's escape edge")
+	}
+}
+
+func TestEscapeVariantsAndExemptions(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces": {
+			{"metadata": map[string]any{"name": "exempt",
+				"labels": map[string]any{"openshift.io/run-level": "0",
+					"pod-security.kubernetes.io/enforce": "restricted"}}}, // exempt overrides PSA
+			{"metadata": map[string]any{"name": "locked",
+				"labels": map[string]any{"pod-security.kubernetes.io/enforce": "restricted"}}},
+		},
+		"|nodes": {obj("", "node-a", nil)},
+		"|pods": {
+			// escape via CRI-O socket + SYS_ADMIN, not privileged/hostPID
+			{"metadata": map[string]any{"name": "sock", "namespace": "exempt"},
+				"spec": map[string]any{"nodeName": "node-a",
+					"volumes": []any{map[string]any{"name": "s",
+						"hostPath": map[string]any{"path": "/var/run/crio/crio.sock"}}},
+					"containers": []any{map[string]any{"name": "c",
+						"securityContext": map[string]any{"capabilities": map[string]any{"add": []any{"SYS_ADMIN"}}}}}}},
+		},
+		"security.openshift.io|securitycontextconstraints": {
+			obj("", "caps-scc", Object{"allowedCapabilities": []any{"SYS_ADMIN"}}),
+		},
+		"route.openshift.io|routes": {
+			{"metadata": map[string]any{"name": "plain", "namespace": "locked"},
+				"spec": map[string]any{"host": "x", "to": map[string]any{"name": "svc"}}},
+		},
+		"|secrets": {obj("openshift-etcd", "encryption-config", Object{"type": "Opaque"})},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	props := map[string]map[string]any{}
+	have := map[string]bool{}
+	for _, n := range g.Nodes() {
+		props[n.ID] = n.Properties
+	}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+
+	// run-level exemption overrides the PSA restricted label.
+	if props[graph.NamespaceID("exempt")]["psa_exempt"] != true ||
+		props[graph.NamespaceID("exempt")]["privileged_pod_creatable"] != true {
+		t.Errorf("exempt ns should be creatable despite PSA label: %+v", props[graph.NamespaceID("exempt")])
+	}
+	// socket+cap pod escapes to its node.
+	if !have[edgeKey(graph.PodID("exempt", "sock"), graph.NodeID("node-a"), graph.EdgeCanEscapeToNode)] {
+		t.Error("socket/cap pod should reach its node")
+	}
+	// SCC dangerous purely from a capability.
+	if props[graph.SCCID("caps-scc")]["nodeescape"] != true {
+		t.Error("SCC with allowedCapabilities SYS_ADMIN should be node-escaping")
+	}
+	// cleartext route flagged.
+	if props[graph.RouteID("locked", "plain")]["insecure"] != true {
+		t.Error("route without TLS should be insecure=true")
+	}
+	// control-plane secret is Tier Zero.
+	if props[graph.SecretID("openshift-etcd", "encryption-config")][graph.TierZeroProperty] != graph.TierZeroValue {
+		t.Error("openshift-etcd secret should be Tier Zero")
 	}
 }

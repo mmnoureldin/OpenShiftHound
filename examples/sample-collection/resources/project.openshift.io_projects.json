@@ -17,7 +17,17 @@
 },
 {
 "metadata": {
+"name": "legacy"
+}
+},
+{
+"metadata": {
 "name": "openshift-cloud"
+}
+},
+{
+"metadata": {
+"name": "openshift-etcd"
 }
 }
 ]

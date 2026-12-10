@@ -29,6 +29,36 @@
 },
 {
 "metadata": {
+"name": "node-agent",
+"namespace": "ci"
+},
+"spec": {
+"serviceAccountName": "agent",
+"nodeName": "worker-0",
+"volumes": [
+{
+"name": "sock",
+"hostPath": {
+"path": "/var/run/crio/crio.sock"
+}
+}
+],
+"containers": [
+{
+"name": "c",
+"securityContext": {
+"capabilities": {
+"add": [
+"SYS_ADMIN"
+]
+}
+}
+}
+]
+}
+},
+{
+"metadata": {
 "name": "web",
 "namespace": "prod",
 "annotations": {
