@@ -39,6 +39,11 @@ const (
 	KindConfigMap        = "OSHConfigMap"        // a ConfigMap flagged for a hardcoded credential
 	KindWebhook          = "OSHWebhook"          // a validating/mutating admission webhook configuration
 	KindIdentityProvider = "OSHIdentityProvider" // a configured OAuth identity provider
+	KindAbsentProject    = "OSHAbsentProject"    // a project referenced by a grant but not yet created
+	// KindAbsentServiceAccount tags a ServiceAccount node that is referenced by
+	// an RBAC binding or SCC grant but was not found in the cluster: creating it
+	// (dangling reference) activates the pre-existing grant.
+	KindAbsentServiceAccount = "OSHAbsentServiceAccount"
 )
 
 // Edge kinds. Each describes a relationship an attacker could use, or plain
@@ -88,6 +93,10 @@ const (
 
 	// Identity
 	EdgeUsesProvider = "OSHUsesProvider" // Identity -> IdentityProvider it authenticates through
+
+	// Dangling references (create the missing object -> inherit its grants)
+	EdgeCanCreateServiceAccount = "OSHCanCreateServiceAccount" // subject -> absent ServiceAccount it can create
+	EdgeCanCreateProject        = "OSHCanCreateProject"        // subject -> absent Project it can create
 )
 
 // TierZeroProperty marks the crown jewels: nodes whose compromise is total

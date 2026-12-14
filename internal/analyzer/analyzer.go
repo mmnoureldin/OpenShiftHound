@@ -41,6 +41,8 @@ func Analyze(col *Collection, log *slog.Logger) *graph.Graph {
 	b.exposure()   // Routes -> Services -> Pods (external reachability)
 	b.admission()  // Kyverno / ValidatingAdmissionPolicy coverage
 	b.extras()     // ConfigMap findings, webhook and identity-provider inventory
+	b.tekton()     // OpenShift Pipelines SCC path
+	b.dangling()   // dangling RBAC/SCC references to absent SAs/projects
 	b.tierZero()   // Phase 4
 
 	return b.g

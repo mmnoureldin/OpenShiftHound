@@ -46,6 +46,7 @@ func ServiceID(namespace, name string) string   { return "osh:service:" + nsName
 func WebhookID(name string) string              { return "osh:webhook:" + name }
 func IdentityProviderID(name string) string     { return "osh:idp:" + name }
 func ConfigMapID(namespace, name string) string { return "osh:configmap:" + nsName(namespace, name) }
+func AbsentProjectID(name string) string        { return "osh:absentproject:" + name }
 
 // AdmissionPolicyID identifies a Kyverno policy or a ValidatingAdmissionPolicy.
 // Namespaced Kyverno Policies pass their namespace; cluster-scoped ones pass "".

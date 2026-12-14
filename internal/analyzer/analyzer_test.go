@@ -685,3 +685,144 @@ func TestExtras(t *testing.T) {
 		t.Error("mutating webhook with failurePolicy Ignore should be fail_open")
 	}
 }
+
+func TestPrivilegedDefaultNamespace(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		// kube-system is SCC-exempt even if it carries a restricted PSA label.
+		"|namespaces": {
+			{"metadata": map[string]any{"name": "kube-system",
+				"labels": map[string]any{"pod-security.kubernetes.io/enforce": "restricted"}}},
+			{"metadata": map[string]any{"name": "app"}},
+		},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	props := map[string]map[string]any{}
+	for _, n := range g.Nodes() {
+		props[n.ID] = n.Properties
+	}
+	ks := props[graph.NamespaceID("kube-system")]
+	if ks["psa_exempt"] != true || ks["privileged_pod_creatable"] != true {
+		t.Errorf("kube-system should be SCC-exempt: %+v", ks)
+	}
+}
+
+func TestDanglingReferences(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces":             {obj("", "ci", nil)},     // newproj is NOT collected
+		"|serviceaccounts":        {obj("ci", "real", nil)}, // so the guard passes
+		"user.openshift.io|users": {obj("", "mallory", nil)},
+		"rbac.authorization.k8s.io|clusterroles": {
+			obj("", "cluster-admin", Object{"rules": []any{
+				map[string]any{"apiGroups": []any{"*"}, "resources": []any{"*"}, "verbs": []any{"*"}}}}),
+			obj("", "maker", Object{"rules": []any{
+				map[string]any{"apiGroups": []any{""}, "resources": []any{"serviceaccounts"}, "verbs": []any{"create"}},
+				map[string]any{"apiGroups": []any{"project.openshift.io"}, "resources": []any{"projectrequests"}, "verbs": []any{"create"}},
+			}}),
+		},
+		"rbac.authorization.k8s.io|clusterrolebindings": {
+			// grants to service accounts that don't exist (dangling)
+			obj("", "ghost-admin", Object{
+				"roleRef":  map[string]any{"kind": "ClusterRole", "name": "cluster-admin"},
+				"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "ghost", "namespace": "ci"}}}),
+			obj("", "ghost2-admin", Object{
+				"roleRef":  map[string]any{"kind": "ClusterRole", "name": "cluster-admin"},
+				"subjects": []any{map[string]any{"kind": "ServiceAccount", "name": "ghost2", "namespace": "newproj"}}}),
+			obj("", "mallory-maker", Object{
+				"roleRef":  map[string]any{"kind": "ClusterRole", "name": "maker"},
+				"subjects": []any{map[string]any{"kind": "User", "name": "mallory"}}}),
+		},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+
+	props := map[string]map[string]any{}
+	for _, n := range g.Nodes() {
+		props[n.ID] = n.Properties
+	}
+	have := map[string]bool{}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+	// ci/ghost is flagged absent and carries the cluster-admin grant.
+	if props[graph.ServiceAccountID("ci", "ghost")]["absent"] != true {
+		t.Error("ci/ghost should be flagged absent")
+	}
+	if !have[edgeKey(graph.ServiceAccountID("ci", "ghost"), graph.ClusterRoleID("cluster-admin"), graph.EdgeHasRole)] {
+		t.Error("absent SA should still carry its cluster-admin grant")
+	}
+	// mallory can create it.
+	if !have[edgeKey(graph.UserID("mallory"), graph.ServiceAccountID("ci", "ghost"), graph.EdgeCanCreateServiceAccount)] {
+		t.Error("mallory should be able to create the absent SA")
+	}
+	// newproj is an absent project mallory can create.
+	if !g.Has(graph.AbsentProjectID("newproj")) {
+		t.Error("newproj should be an absent project node")
+	}
+	if !have[edgeKey(graph.UserID("mallory"), graph.AbsentProjectID("newproj"), graph.EdgeCanCreateProject)] {
+		t.Error("mallory should be able to create the absent project")
+	}
+	// A real, existing SA is never flagged absent.
+	if hasKindName(g, graph.ServiceAccountID("ci", "real"), graph.KindAbsentServiceAccount) {
+		t.Error("existing SA must not be flagged absent")
+	}
+}
+
+func TestTekton(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces": {
+			obj("", "build", nil),
+			{"metadata": map[string]any{"name": "evil",
+				"annotations": map[string]any{"operator.tekton.dev/scc": "privileged"}}},
+		},
+		"|nodes": {obj("", "node-a", nil)},
+		"security.openshift.io|securitycontextconstraints": {
+			obj("", "privileged", Object{"allowPrivilegedContainer": true}),
+			obj("", "pipelines-scc", Object{"allowPrivilegedContainer": false}),
+		},
+		"operator.tekton.dev|tektonconfigs": {
+			obj("", "config", Object{"spec": map[string]any{"platforms": map[string]any{
+				"openshift": map[string]any{"scc": map[string]any{"default": "pipelines-scc"}}}}}),
+		},
+		"tekton.dev|pipelineruns": {obj("build", "run-1", nil)},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	have := map[string]bool{}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+	// Normal namespace: pipeline SA uses the default SCC.
+	if !have[edgeKey(graph.ServiceAccountID("build", "pipeline"), graph.SCCID("pipelines-scc"), graph.EdgeCanUseSCC)] {
+		t.Error("build pipeline SA should use pipelines-scc")
+	}
+	// Overridden namespace: pipeline SA uses the privileged SCC (-> node escape).
+	if !have[edgeKey(graph.ServiceAccountID("evil", "pipeline"), graph.SCCID("privileged"), graph.EdgeCanUseSCC)] {
+		t.Error("evil pipeline SA should use the overridden privileged SCC")
+	}
+	if !have[edgeKey(graph.SCCID("privileged"), graph.NodeID("node-a"), graph.EdgeCanEscapeToNode)] {
+		t.Error("privileged SCC should reach the node")
+	}
+}
+
+func hasKindName(g *graph.Graph, id, kind string) bool {
+	for _, n := range g.Nodes() {
+		if n.ID == id {
+			for _, k := range n.Kinds {
+				if k == kind {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}

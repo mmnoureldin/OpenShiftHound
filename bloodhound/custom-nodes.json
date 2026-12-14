@@ -154,6 +154,20 @@
         "name": "fingerprint",
         "color": "#2980B9"
       }
+    },
+    "OSHAbsentServiceAccount": {
+      "icon": {
+        "type": "font-awesome",
+        "name": "ghost",
+        "color": "#E74C3C"
+      }
+    },
+    "OSHAbsentProject": {
+      "icon": {
+        "type": "font-awesome",
+        "name": "ghost",
+        "color": "#922B21"
+      }
     }
   }
 }

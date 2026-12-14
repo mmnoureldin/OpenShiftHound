@@ -62,12 +62,17 @@ func (b *Builder) evaluateAdmission() {
 	//    openshift.io/run-level: 0|1 label turns BOTH off, so privileged pods
 	//    are creatable there no matter what any PSA label or policy says. We
 	//    record this and, at verdict time, force the namespace to "not blocked".
-	exempt := map[string]string{} // ns -> run-level value
+	exempt := map[string]string{} // ns -> reason it is exempt from SCC/PSA
+	// The fixed privileged default projects: SCC admission does not apply in
+	// them at all, so a pod created there is unconstrained regardless of labels.
+	for ns := range privilegedDefaultNamespaces {
+		exempt[ns] = "privileged default namespace"
+	}
 	for _, group := range [][2]string{{"", "namespaces"}, {"project.openshift.io", "projects"}} {
 		for _, o := range b.col.Get(group[0], group[1]) {
 			labels := labelsOf(o)
 			if rl := labels["openshift.io/run-level"]; rl == "0" || rl == "1" {
-				exempt[name(o)] = rl
+				exempt[name(o)] = "run-level=" + rl
 			}
 			if labels["security.openshift.io/scc.podSecurityLabelSync"] == "false" {
 				b.g.AddNode(graph.NamespaceID(name(o)), graph.KindNamespace, name(o), nil).
@@ -133,10 +138,13 @@ func (b *Builder) evaluateAdmission() {
 	//    (run-level 0/1) overrides everything to "not blocked".
 	for ns, c := range prot {
 		n := b.g.AddNode(graph.NamespaceID(ns), graph.KindNamespace, ns, nil)
-		if rl, ok := exempt[ns]; ok {
+		if reason, ok := exempt[ns]; ok {
 			c = &controls{} // enforcement is off here
 			n.Properties["psa_exempt"] = true
-			n.Properties["run_level"] = rl
+			n.Properties["exempt_reason"] = reason
+			if strings.HasPrefix(reason, "run-level=") {
+				n.Properties["run_level"] = strings.TrimPrefix(reason, "run-level=")
+			}
 		}
 		n.Properties["blocks_privileged"] = c.privileged
 		n.Properties["blocks_host_namespaces"] = c.hostNS
@@ -237,4 +245,17 @@ func vapDenyPolicies(c *Collection) map[string]bool {
 		}
 	}
 	return denies
+}
+
+// privilegedDefaultNamespaces are the fixed OpenShift projects where SCC
+// admission does not apply, so a pod created in them is not constrained by SCC
+// (privileged, host namespaces, host mounts). Creating workloads there is a
+// documented SCC bypass.
+var privilegedDefaultNamespaces = map[string]bool{
+	"default":         true,
+	"kube-system":     true,
+	"kube-public":     true,
+	"openshift":       true,
+	"openshift-node":  true,
+	"openshift-infra": true,
 }

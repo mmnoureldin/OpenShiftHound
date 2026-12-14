@@ -105,6 +105,13 @@ var DefaultTargets = []Target{
 	{Group: "kyverno.io", Resource: "clusterpolicies", Why: "Kyverno cluster policies (enforcing or audit?)"},
 	{Group: "kyverno.io", Resource: "policies", Why: "Kyverno namespaced policies"},
 
+	// --------------------------------------------------------------- Tekton ---
+	// Tekton (OpenShift Pipelines): the pipeline SA gets an SCC (pipelines-scc
+	// by default), and a namespace annotation can request a more permissive one.
+	{Group: "operator.tekton.dev", Resource: "tektonconfigs", Why: "default/maxAllowed SCC for Tekton workloads"},
+	{Group: "tekton.dev", Resource: "pipelineruns", Why: "Tekton runs (which namespaces use Tekton, and their SA)"},
+	{Group: "tekton.dev", Resource: "taskruns", Why: "Tekton task runs"},
+
 	// --------------------------------------------------------------- Cloud ---
 	// The Cloud Credential Operator turns CredentialsRequests into cloud
 	// secrets: the bridge from OpenShift to AWS/Azure/GCP identities.

@@ -8,7 +8,7 @@ Status as of December 2026: the **collector** (Phase 0 included) is complete and
 - Authentication: `--server` + token (or `OPENSHIFTHOUND_TOKEN`), then in-cluster service account, then kubeconfig
 - Identity check (SelfSubjectReview) and per-resource access check (SelfSubjectAccessReview)
 - API discovery; missing APIs recorded instead of failing
-- 44 resource types, paged and streamed to disk, collected in parallel
+- 47 resource types, paged and streamed to disk, collected in parallel
 - Secrets collected as metadata only; `managedFields` and last-applied annotation stripped
 - `manifest.json` describing identity, access, gaps and per-resource completeness
 - Read-only RBAC manifest, Makefile, CI, install and usage guides

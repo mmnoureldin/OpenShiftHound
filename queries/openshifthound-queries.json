@@ -133,5 +133,20 @@
     "name": "OSH: Weak identity providers",
     "description": "Configured identity providers of a weak type (e.g. HTPasswd).",
     "query": "MATCH (p:OSHIdentityProvider) WHERE p.weak = true RETURN p"
+  },
+  {
+    "name": "OSH: Dangling references (create an absent account to inherit a grant)",
+    "description": "A grant points at a ServiceAccount/project that doesn't exist; whoever can create it inherits the grant. Shows paths to Tier Zero.",
+    "query": "MATCH p=(s)-[:OSHCanCreateServiceAccount|OSHCanCreateProject]->(a)-[:OSHContains|OSHHasRole|OSHCanUseSCC|OSHCanEscapeToNode*1..5]->(t) WHERE t.system_tags CONTAINS 'admin_tier_0' RETURN p LIMIT 100"
+  },
+  {
+    "name": "OSH: Absent (dangling) service accounts",
+    "description": "ServiceAccounts referenced by a binding or SCC grant but not present in the cluster.",
+    "query": "MATCH (s:OSHAbsentServiceAccount) RETURN s"
+  },
+  {
+    "name": "OSH: Tekton namespaces with an SCC override",
+    "description": "Namespaces whose operator.tekton.dev/scc annotation requests a non-default SCC for pipeline workloads.",
+    "query": "MATCH (ns:OSHNamespace) WHERE ns.tekton_scc_override IS NOT NULL RETURN ns"
   }
 ]
