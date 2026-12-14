@@ -37,3 +37,11 @@ label while `prod` enforces `restricted` — so the "create a privileged pod and
 escape" path is live in `ci` and blocked in `prod`. See
 [`../examples/README.md`](../examples/README.md) for the full list, and the Tier
 Zero, exposure and admission queries in [`../queries`](../queries) light them up.
+
+## Verifying findings
+
+Click any edge in BloodHound's **Explore** view: its entity panel shows a
+`description` (what the relationship means) and an `oc` property with a command
+to confirm it against the cluster. The full table is in
+[`../docs/EDGES.md`](../docs/EDGES.md).
+

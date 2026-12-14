@@ -44,6 +44,7 @@ func Analyze(col *Collection, log *slog.Logger) *graph.Graph {
 	b.tekton()     // OpenShift Pipelines SCC path
 	b.dangling()   // dangling RBAC/SCC references to absent SAs/projects
 	b.tierZero()   // Phase 4
+	b.annotate()   // attach oc verification commands to every edge/finding
 
 	return b.g
 }

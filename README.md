@@ -26,6 +26,7 @@ OpenShiftHound reads an OpenShift cluster's identities, permissions and workload
 | [Installation](docs/INSTALL.md) | Prerequisites, building from source, cross-compiling, setting up a read-only service account |
 | [Usage](docs/USAGE.md) | Authentication options, `whoami`, `collect`, flags, output format, troubleshooting |
 | [Roadmap](docs/ROADMAP.md) | Current status and planned phases |
+| [Edges & `oc` verification](docs/EDGES.md) | Every edge/finding, what it means, and the `oc` command to verify it |
 
 ## Quick start
 
@@ -85,6 +86,7 @@ MIT — see [LICENSE](LICENSE). Run it only against clusters you are authorized 
 - [x] Analyzer: broadened node escape (host namespaces, hostPath, CRI-O socket, CAP_SYS_ADMIN-class caps), run-level/PSA exemptions, control-plane secrets as Tier Zero, insecure-route and build-edit detection
 - [x] ConfigMap embedded-secret scan (redacted), webhook and identity-provider inventory
 - [x] Dangling RBAC/SCC references (absent SA/project + who can create them), privileged default-namespace SCC exemption, Tekton pipeline SCC path
+- [x] Per-edge `oc` verification commands + descriptions (shown in BloodHound's entity panel)
 - [x] OpenGraph output + BloodHound custom node icons
 - [x] Saved Cypher queries for common questions
 - [ ] Offline import of `oc get -o json` dumps

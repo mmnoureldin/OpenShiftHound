@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/mmnoureldin/OpenShiftHound/internal/collector"
@@ -826,3 +827,53 @@ func hasKindName(g *graph.Graph, id, kind string) bool {
 	}
 	return false
 }
+
+func TestAnnotations(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces":      {obj("", "ci", nil)},
+		"|serviceaccounts": {obj("ci", "builder", nil)},
+		"security.openshift.io|securitycontextconstraints": {
+			obj("", "privileged", Object{"allowPrivilegedContainer": true,
+				"users": []any{"system:serviceaccount:ci:builder"}}),
+		},
+		"user.openshift.io|groups": {obj("", "devs", Object{"users": []any{"alice"}})},
+		"user.openshift.io|users":  {obj("", "alice", nil)},
+		"rbac.authorization.k8s.io|clusterroles": {
+			obj("", "cluster-admin", Object{"rules": []any{
+				map[string]any{"apiGroups": []any{"*"}, "resources": []any{"*"}, "verbs": []any{"*"}}}}),
+		},
+		"rbac.authorization.k8s.io|clusterrolebindings": {
+			obj("", "b", Object{"roleRef": map[string]any{"kind": "ClusterRole", "name": "cluster-admin"},
+				"subjects": []any{map[string]any{"kind": "Group", "name": "devs"}}}),
+		},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+
+	checked := map[string]bool{}
+	for _, e := range g.Edges() {
+		if e.Properties["oc"] == nil || e.Properties["oc"] == "" {
+			t.Errorf("edge %s has no oc command", e.Kind)
+		}
+		if e.Properties["description"] == nil || e.Properties["description"] == "" {
+			t.Errorf("edge %s has no description", e.Kind)
+		}
+		checked[e.Kind] = true
+	}
+	// Spot-check the SCC usage command mentions who-can use scc.
+	for _, e := range g.Edges() {
+		if e.Kind == graph.EdgeCanUseSCC {
+			if oc, _ := e.Properties["oc"].(string); !contains(oc, "who-can use scc/privileged") {
+				t.Errorf("CanUseSCC oc = %q", oc)
+			}
+		}
+	}
+	if !checked[graph.EdgeHasRole] || !checked[graph.EdgeCanUseSCC] {
+		t.Error("expected HasRole and CanUseSCC edges to be present and annotated")
+	}
+}
+
+func contains(s, sub string) bool { return strings.Contains(s, sub) }
