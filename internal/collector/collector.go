@@ -48,6 +48,12 @@ type Options struct {
 	OutputDir string // folder to write into (created if missing)
 	Workers   int    // how many resource types to collect in parallel
 	PageSize  int64  // objects per API request (the "limit" parameter)
+
+	// ScanConfigMaps, when true, reads ConfigMap DATA to detect hardcoded
+	// credentials. The raw values are NEVER written: only a redacted finding
+	// (the matched key, the detector, a masked preview) is kept. When false
+	// (the default) ConfigMaps are collected as metadata only, like Secrets.
+	ScanConfigMaps bool
 }
 
 // Result describes what happened for one resource type. It ends up in
@@ -184,6 +190,8 @@ func (c *Collector) collectOne(ctx context.Context, t ResolvedTarget) (res Resul
 			switch {
 			case t.MetadataOnly && t.Group == "" && t.Resource == "secrets":
 				err = c.listSecretsMetadata(ctx, t.GVR(), ns, w, &res)
+			case t.Group == "" && t.Resource == "configmaps" && c.opts.ScanConfigMaps:
+				err = c.listConfigMapsScanned(ctx, t.GVR(), ns, w, &res)
 			case t.MetadataOnly:
 				err = c.listMetadataOnly(ctx, t, ns, w, &res)
 			default:

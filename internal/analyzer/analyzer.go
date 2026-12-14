@@ -40,6 +40,7 @@ func Analyze(col *Collection, log *slog.Logger) *graph.Graph {
 	b.openshift()  // Phase 4
 	b.exposure()   // Routes -> Services -> Pods (external reachability)
 	b.admission()  // Kyverno / ValidatingAdmissionPolicy coverage
+	b.extras()     // ConfigMap findings, webhook and identity-provider inventory
 	b.tierZero()   // Phase 4
 
 	return b.g

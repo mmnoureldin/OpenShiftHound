@@ -1,7 +1,7 @@
 [
   {
     "name": "OSH: Tier Zero nodes",
-    "description": "The crown jewels — cluster-admin, admin-equivalent roles, nodes, system:masters, cloud identities.",
+    "description": "The crown jewels \u2014 cluster-admin, admin-equivalent roles, nodes, system:masters, cloud identities.",
     "query": "MATCH (n:OSHBase) WHERE n.system_tags CONTAINS 'admin_tier_0' RETURN n"
   },
   {
@@ -11,7 +11,7 @@
   },
   {
     "name": "OSH: Shortest paths from any service account to Tier Zero",
-    "description": "The same, starting from workload identities — the usual foothold after a pod compromise.",
+    "description": "The same, starting from workload identities \u2014 the usual foothold after a pod compromise.",
     "query": "MATCH p=shortestPath((s:OSHServiceAccount)-[*1..8]->(t)) WHERE t.system_tags CONTAINS 'admin_tier_0' AND s <> t RETURN p LIMIT 200"
   },
   {
@@ -51,7 +51,7 @@
   },
   {
     "name": "OSH: Who can install operators",
-    "description": "OLM Subscription/OperatorGroup creation — usually a route to a cluster-admin operator SA.",
+    "description": "OLM Subscription/OperatorGroup creation \u2014 usually a route to a cluster-admin operator SA.",
     "query": "MATCH p=(s)-[:OSHCanInstallOperator]->(:OSHNamespace) RETURN p LIMIT 500"
   },
   {
@@ -71,17 +71,17 @@
   },
   {
     "name": "OSH: Admission policies not enforcing",
-    "description": "Kyverno/VAP policies in audit or warn mode — present but blocking nothing.",
+    "description": "Kyverno/VAP policies in audit or warn mode \u2014 present but blocking nothing.",
     "query": "MATCH (p:OSHAdmissionPolicy) WHERE p.enforcing = false RETURN p"
   },
   {
     "name": "OSH: Namespaces with no enforcing admission policy",
-    "description": "Namespaces that no enforcing Kyverno/VAP policy governs — nothing would stop a dangerous pod there.",
+    "description": "Namespaces that no enforcing Kyverno/VAP policy governs \u2014 nothing would stop a dangerous pod there.",
     "query": "MATCH (ns:OSHNamespace) WHERE NOT (:OSHAdmissionPolicy)-[:OSHGoverns]->(ns) RETURN ns"
   },
   {
     "name": "OSH: Namespaces where a privileged pod can be created",
-    "description": "After evaluating PSA labels and enforcing policies: namespaces with no block on privileged pods — the real node-escape-by-creation surface.",
+    "description": "After evaluating PSA labels and enforcing policies: namespaces with no block on privileged pods \u2014 the real node-escape-by-creation surface.",
     "query": "MATCH (ns:OSHNamespace) WHERE ns.privileged_pod_creatable = true RETURN ns"
   },
   {
@@ -91,7 +91,7 @@
   },
   {
     "name": "OSH: Running privileged pods that violate admission policy",
-    "description": "Privileged/host pods in namespaces that now enforce a block — policy drift or an exception worth reviewing.",
+    "description": "Privileged/host pods in namespaces that now enforce a block \u2014 policy drift or an exception worth reviewing.",
     "query": "MATCH p=(pod:OSHPod)-[e:OSHCanEscapeToNode]->(:OSHNode) WHERE e.admission_conflict = true RETURN p"
   },
   {
@@ -101,7 +101,7 @@
   },
   {
     "name": "OSH: SCC/PSA-exempt namespaces (run-level)",
-    "description": "Namespaces labelled openshift.io/run-level 0 or 1 — exempt from SCC and Pod Security, so privileged pods are always creatable.",
+    "description": "Namespaces labelled openshift.io/run-level 0 or 1 \u2014 exempt from SCC and Pod Security, so privileged pods are always creatable.",
     "query": "MATCH (ns:OSHNamespace) WHERE ns.psa_exempt = true RETURN ns"
   },
   {
@@ -118,5 +118,20 @@
     "name": "OSH: Pods escaping via host mounts or capabilities",
     "description": "Node-escape edges annotated with why (hostPath, runtime-socket, cap:SYS_ADMIN, hostNetwork, ...).",
     "query": "MATCH p=(:OSHPod)-[e:OSHCanEscapeToNode]->(:OSHNode) WHERE e.via CONTAINS 'cap:' OR e.via CONTAINS 'hostPath' OR e.via CONTAINS 'runtime-socket' OR e.via CONTAINS 'hostNetwork' RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH: ConfigMaps with embedded secrets",
+    "description": "ConfigMaps where a hardcoded credential was detected (requires collect --scan-configmaps).",
+    "query": "MATCH (c:OSHConfigMap) WHERE c.embedded_secret = true RETURN c"
+  },
+  {
+    "name": "OSH: Fail-open admission webhooks",
+    "description": "Webhook configurations with failurePolicy Ignore \u2014 bypassable by taking the webhook down.",
+    "query": "MATCH (w:OSHWebhook) WHERE w.fail_open = true RETURN w"
+  },
+  {
+    "name": "OSH: Weak identity providers",
+    "description": "Configured identity providers of a weak type (e.g. HTPasswd).",
+    "query": "MATCH (p:OSHIdentityProvider) WHERE p.weak = true RETURN p"
   }
 ]

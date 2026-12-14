@@ -1,0 +1,26 @@
+{
+"group": "config.openshift.io",
+"version": "v1",
+"resource": "oauths",
+"kind": "oauths",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "cluster"
+},
+"spec": {
+"identityProviders": [
+{
+"name": "htpasswd",
+"htpasswd": {
+"fileData": {
+"name": "htpasswd-secret"
+}
+}
+}
+]
+}
+}
+]
+}

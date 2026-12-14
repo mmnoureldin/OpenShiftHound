@@ -313,3 +313,69 @@ func TestNamespaceFallback(t *testing.T) {
 		t.Errorf("complete=%v forbidden=%v, want incomplete with [team-b]", res.Complete, res.ForbiddenNamespaces)
 	}
 }
+
+func TestScanConfigMapData(t *testing.T) {
+	findings := scanConfigMapData(map[string]string{
+		"aws_key":  "AKIAIOSFODNN7EXAMPLE",
+		"greeting": "hello world",
+		"PASSWORD": "S3cr3tP@ssw0rd-with-enough-entropy-xyz",
+		"url":      "https://example.com/info",
+	}, nil)
+	got := map[string]string{}
+	for _, f := range findings {
+		got[f.Key] = f.Detector
+	}
+	if got["aws_key"] != "aws-access-key-id" {
+		t.Errorf("aws_key detector = %q", got["aws_key"])
+	}
+	if got["PASSWORD"] == "" {
+		t.Error("PASSWORD should be flagged by key-name heuristic")
+	}
+	if _, ok := got["greeting"]; ok {
+		t.Error("benign value should not be flagged")
+	}
+	if _, ok := got["url"]; ok {
+		t.Error("a plain URL should not be flagged")
+	}
+	// Preview must not contain the raw value.
+	for _, f := range findings {
+		if strings.Contains(f.Preview, "AKIAIOSFODNN7EXAMPLE") || strings.Contains(f.Preview, "S3cr3tP@ssw0rd") {
+			t.Errorf("preview leaked the value: %q", f.Preview)
+		}
+	}
+}
+
+func TestConfigMapScanEndToEndRedacts(t *testing.T) {
+	cmGVR := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+	dyn := dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+		map[schema.GroupVersionResource]string{cmGVR: "ConfigMapList"})
+	cm := &unstructured.Unstructured{Object: map[string]interface{}{
+		"apiVersion": "v1", "kind": "ConfigMap",
+		"metadata": map[string]interface{}{"name": "app", "namespace": "ci"},
+		"data":     map[string]interface{}{"token": "AKIAIOSFODNN7EXAMPLE", "mode": "prod"},
+	}}
+	if _, err := dyn.Resource(cmGVR).Namespace("ci").Create(context.Background(), cm, metav1.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	c := New(dyn, nil, Options{OutputDir: dir, ScanConfigMaps: true}, nil)
+	res := c.Run(context.Background(), []ResolvedTarget{{
+		Target: Target{Group: "", Resource: "configmaps", MetadataOnly: true}, Version: "v1", Kind: "ConfigMap", Namespaced: true,
+	}})[0]
+	if !res.Complete || res.Count != 1 {
+		t.Fatalf("scan run: complete=%v count=%d err=%q", res.Complete, res.Count, res.Error)
+	}
+
+	b, err := os.ReadFile(filepath.Join(dir, "resources", "core_configmaps.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	if strings.Contains(s, "AKIAIOSFODNN7EXAMPLE") {
+		t.Errorf("raw ConfigMap value leaked into output: %s", s)
+	}
+	if !strings.Contains(s, "aws-access-key-id") || !strings.Contains(s, "oshFindings") {
+		t.Errorf("expected a redacted finding in output: %s", s)
+	}
+}

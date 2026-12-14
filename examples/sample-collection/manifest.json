@@ -163,6 +163,22 @@
       "file": "resources/kyverno.io_clusterpolicies.json",
       "count": 1,
       "complete": true
+    },
+    {
+      "group": "",
+      "resource": "configmaps",
+      "kind": "configmaps",
+      "file": "resources/core_configmaps.json",
+      "count": 1,
+      "complete": true
+    },
+    {
+      "group": "config.openshift.io",
+      "resource": "oauths",
+      "kind": "oauths",
+      "file": "resources/config.openshift.io_oauths.json",
+      "count": 1,
+      "complete": true
     }
   ]
 }

@@ -32,6 +32,8 @@ each class of finding shows up:
 | Non-privileged escape | pod `node-agent` in `ci` escapes via a mounted CRI-O socket + `CAP_SYS_ADMIN`, without `privileged` |
 | Control-plane secret | a secret in `openshift-etcd` is marked Tier Zero |
 | Insecure route | `legacy-web` has no TLS block (cleartext exposure) |
+| ConfigMap secret | `ci-env` carries a (redacted) AWS-key finding, so it is a Tier Zero node |
+| Identity provider | an HTPasswd provider, flagged weak, linked to `alice`'s identity |
 
 The contrast between `ci` (open) and `prod` (PSA-restricted) is what the
 admission-aware queries key on: the "create a privileged pod and escape" path is

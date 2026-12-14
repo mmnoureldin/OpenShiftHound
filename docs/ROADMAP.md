@@ -70,6 +70,13 @@ Status as of December 2026: the **collector** (Phase 0 included) is complete and
 - [x] Admission-policy awareness: Kyverno ClusterPolicy/Policy and ValidatingAdmissionPolicy nodes with enforcement state and namespace coverage (Governs); queries for non-enforcing policies and uncovered namespaces
 - [x] Admission-rule evaluation: per-namespace block verdict from PSA labels (authoritative) plus enforcing Kyverno/VAP (heuristic); Mitigates edges, blocks_* namespace properties, and admission-aware "create a privileged pod -> escape" reasoning; running pods that violate an enforced policy are flagged
 
+## Parity completeness (vs OpenShiftGrapher)
+
+- [x] ConfigMap embedded-secret scan: opt-in `collect --scan-configmaps`; detector in the collector writes only redacted findings (never values); flagged ConfigMaps become nodes (Tier Zero for cloud/private keys)
+- [x] Admission webhook inventory nodes (validating + mutating), fail-open (failurePolicy: Ignore) flagged
+- [x] Identity provider nodes from the OAuth config, identities linked, weak types (HTPasswd) flagged
+- [ ] Kyverno pod-log collection: intentionally not done (runtime/detection data; we evaluate policies instead — PolicyReports would be the structured alternative if ever wanted)
+
 ## Pen-test guide coverage (asfaleia OpenShift guide)
 
 - [x] Broadened container-escape primitives: hostPath, CRI-O/containerd socket mounts, host namespaces, CAP_SYS_ADMIN-class capabilities (pod and SCC)

@@ -39,10 +39,13 @@ func BuildConfigID(namespace, name string) string {
 func ImageStreamID(namespace, name string) string {
 	return "osh:imagestream:" + nsName(namespace, name)
 }
-func RouteID(namespace, name string) string    { return "osh:route:" + nsName(namespace, name) }
-func OperatorID(namespace, name string) string { return "osh:operator:" + nsName(namespace, name) }
-func MachineConfigID(name string) string       { return "osh:machineconfig:" + name }
-func ServiceID(namespace, name string) string  { return "osh:service:" + nsName(namespace, name) }
+func RouteID(namespace, name string) string     { return "osh:route:" + nsName(namespace, name) }
+func OperatorID(namespace, name string) string  { return "osh:operator:" + nsName(namespace, name) }
+func MachineConfigID(name string) string        { return "osh:machineconfig:" + name }
+func ServiceID(namespace, name string) string   { return "osh:service:" + nsName(namespace, name) }
+func WebhookID(name string) string              { return "osh:webhook:" + name }
+func IdentityProviderID(name string) string     { return "osh:idp:" + name }
+func ConfigMapID(namespace, name string) string { return "osh:configmap:" + nsName(namespace, name) }
 
 // AdmissionPolicyID identifies a Kyverno policy or a ValidatingAdmissionPolicy.
 // Namespaced Kyverno Policies pass their namespace; cluster-scoped ones pass "".

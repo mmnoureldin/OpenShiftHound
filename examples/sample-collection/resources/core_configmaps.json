@@ -1,0 +1,22 @@
+{
+"group": "",
+"version": "v1",
+"resource": "configmaps",
+"kind": "configmaps",
+"namespaced": true,
+"items": [
+{
+"metadata": {
+"name": "ci-env",
+"namespace": "ci"
+},
+"oshFindings": [
+{
+"key": "AWS_SECRET_ACCESS_KEY",
+"detector": "aws-access-key-id",
+"preview": "AK\u2026 (20 chars)"
+}
+]
+}
+]
+}

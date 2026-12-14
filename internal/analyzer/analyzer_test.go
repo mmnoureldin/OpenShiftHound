@@ -408,6 +408,16 @@ func TestSampleCollection(t *testing.T) {
 	if props[graph.RouteID("prod", "legacy-web")]["insecure"] != true {
 		t.Error("sample: legacy-web route should be insecure")
 	}
+	// ConfigMap finding (Tier Zero) and weak identity provider linked.
+	if props[graph.ConfigMapID("ci", "ci-env")][graph.TierZeroProperty] != graph.TierZeroValue {
+		t.Error("sample: ci-env configmap should be a Tier Zero finding")
+	}
+	if props[graph.IdentityProviderID("htpasswd")]["weak"] != true {
+		t.Error("sample: htpasswd provider should be flagged weak")
+	}
+	if !have[edgeKey(graph.IdentityID("htpasswd:alice"), graph.IdentityProviderID("htpasswd"), graph.EdgeUsesProvider)] {
+		t.Error("sample: alice's identity should link to the htpasswd provider")
+	}
 }
 
 func TestExposureAndAdmission(t *testing.T) {
@@ -614,5 +624,64 @@ func TestEscapeVariantsAndExemptions(t *testing.T) {
 	// control-plane secret is Tier Zero.
 	if props[graph.SecretID("openshift-etcd", "encryption-config")][graph.TierZeroProperty] != graph.TierZeroValue {
 		t.Error("openshift-etcd secret should be Tier Zero")
+	}
+}
+
+func TestExtras(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces": {obj("", "ci", nil)},
+		"|configmaps": {
+			obj("ci", "leaky", Object{"oshFindings": []any{
+				map[string]any{"key": "aws_key", "detector": "aws-access-key-id", "preview": "AK… (20 chars)"}}}),
+			obj("ci", "clean", nil), // no findings -> no node
+		},
+		"user.openshift.io|identities": {
+			obj("", "htpasswd:alice", Object{"providerName": "htpasswd"}),
+		},
+		"config.openshift.io|oauths": {
+			obj("", "cluster", Object{"spec": map[string]any{"identityProviders": []any{
+				map[string]any{"name": "htpasswd", "htpasswd": map[string]any{"fileData": map[string]any{"name": "x"}}}}}}),
+		},
+		"admissionregistration.k8s.io|mutatingwebhookconfigurations": {
+			obj("", "sidecar-injector", Object{"webhooks": []any{
+				map[string]any{"name": "inject", "failurePolicy": "Ignore"}}}),
+		},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+
+	props := map[string]map[string]any{}
+	for _, n := range g.Nodes() {
+		props[n.ID] = n.Properties
+	}
+	have := map[string]bool{}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+
+	// ConfigMap with a finding becomes a (Tier Zero) node; the clean one does not.
+	leaky := props[graph.ConfigMapID("ci", "leaky")]
+	if leaky == nil || leaky["embedded_secret"] != true {
+		t.Errorf("leaky configmap node missing or unflagged: %+v", leaky)
+	}
+	if leaky[graph.TierZeroProperty] != graph.TierZeroValue {
+		t.Error("configmap with an AWS key should be Tier Zero")
+	}
+	if g.Has(graph.ConfigMapID("ci", "clean")) {
+		t.Error("configmap without findings should not be a node")
+	}
+	// Identity provider node + link, flagged weak.
+	if props[graph.IdentityProviderID("htpasswd")]["weak"] != true {
+		t.Error("htpasswd provider should be flagged weak")
+	}
+	if !have[edgeKey(graph.IdentityID("htpasswd:alice"), graph.IdentityProviderID("htpasswd"), graph.EdgeUsesProvider)] {
+		t.Error("identity should link to its provider")
+	}
+	// Webhook node, fail-open flagged.
+	if props[graph.WebhookID("sidecar-injector")]["fail_open"] != true {
+		t.Error("mutating webhook with failurePolicy Ignore should be fail_open")
 	}
 }

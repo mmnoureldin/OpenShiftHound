@@ -107,6 +107,7 @@ openshifthound collect
 | `--exclude LIST` | none | Comma-separated resources to skip |
 | `--list-targets` | | Print the names `--only`/`--exclude` accept (no cluster needed) and exit |
 | `--zip` | off | Pack the output into `<folder>.zip` and remove the folder |
+| `--scan-configmaps` | off | Read ConfigMap data to detect hardcoded credentials. Only redacted findings (key, detector, masked preview) are written — never the values |
 | `--namespace-fallback` | on | If a namespaced resource can't be listed cluster-wide, read it namespace by namespace (see below). `--namespace-fallback=false` turns it off |
 | `--verbose` | off | Debug logging |
 | plus all authentication flags from section 1 | | |

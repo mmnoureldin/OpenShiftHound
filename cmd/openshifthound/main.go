@@ -302,6 +302,7 @@ func runCollect(ctx context.Context, args []string) error {
 	only := fs.String("only", "", "comma-separated resources to collect, e.g. pods,securitycontextconstraints.security.openshift.io")
 	exclude := fs.String("exclude", "", "comma-separated resources to skip")
 	zipOut := fs.Bool("zip", false, "pack the output folder into <folder>.zip and remove the folder")
+	scanCM := fs.Bool("scan-configmaps", false, "read ConfigMap data to detect hardcoded credentials (only redacted findings are written, never values)")
 	listTargets := fs.Bool("list-targets", false, "print the resource names --only/--exclude accept, then exit")
 	nsFallback := fs.Bool("namespace-fallback", true, "when a namespaced resource can't be listed cluster-wide, try each visible namespace")
 	if err := fs.Parse(args); err != nil {
@@ -408,7 +409,7 @@ func runCollect(ctx context.Context, args []string) error {
 	log.Info("collecting", "resourceTypes", len(toCollect), "output", dir)
 
 	col := collector.New(cl.dyn, cl.meta, collector.Options{
-		OutputDir: dir, Workers: *workers, PageSize: *pageSize,
+		OutputDir: dir, Workers: *workers, PageSize: *pageSize, ScanConfigMaps: *scanCM,
 	}, log)
 	results := col.Run(ctx, toCollect)
 
