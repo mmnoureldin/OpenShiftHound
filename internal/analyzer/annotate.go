@@ -120,6 +120,15 @@ func edgeHelp(e *graph.Edge, s, t *graph.Node) (desc, oc string) {
 	case graph.EdgeCanPushImage:
 		return "Can push to this image stream (image poisoning).",
 			"oc adm policy who-can create imagestreams/layers" + nsFlag + " | grep -w " + quote(subj)
+	case graph.EdgePulledBy:
+		target := "pod"
+		if hasKind(t, graph.KindWorkload) {
+			if wk, _ := t.Properties["workloadkind"].(string); wk != "" {
+				target = wk
+			}
+		}
+		return "This image stream's image is run by the target (poisoning reaches it).",
+			"oc get " + target + " " + tn + nsOf(t).flag() + " -o jsonpath='{..image}{\"\\n\"}'"
 	case graph.EdgeCanInstallOperator:
 		return "Can install an operator here via OLM (operator SA is often cluster-admin).",
 			"oc adm policy who-can create subscriptions.operators.coreos.com" + nsFlag + " | grep -w " + quote(subj)

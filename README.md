@@ -88,6 +88,7 @@ MIT — see [LICENSE](LICENSE). Run it only against clusters you are authorized 
 - [x] Dangling RBAC/SCC references (absent SA/project + who can create them), privileged default-namespace SCC exemption, Tekton pipeline SCC path
 - [x] Per-edge `oc` verification commands + descriptions (shown in BloodHound's entity panel)
 - [x] Workload controllers -> their SAs, NetworkPolicy isolation posture, node blast-radius (node -> pods -> SAs), operator-install -> cluster-admin
+- [x] Image-poisoning blast radius (ImageStream -> workloads/pods that run it)
 - [x] OpenGraph output + BloodHound custom node icons
 - [x] Saved Cypher queries for common questions
 - [ ] Offline import of `oc get -o json` dumps

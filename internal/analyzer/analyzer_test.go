@@ -976,3 +976,62 @@ func TestOperatorInstallEscalation(t *testing.T) {
 		t.Error("operator install should be a path to cluster-admin")
 	}
 }
+
+func TestImagePullBlastRadius(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces":             {obj("", "ci", nil)},
+		"|serviceaccounts":        {obj("ci", "runner", nil)},
+		"user.openshift.io|users": {obj("", "pusher", nil)},
+		"image.openshift.io|imagestreams": {
+			obj("ci", "app", Object{"status": map[string]any{
+				"dockerImageRepository": "image-registry.openshift-image-registry.svc:5000/ci/app"}}),
+		},
+		"|pods": {
+			{"metadata": map[string]any{"name": "web", "namespace": "ci"},
+				"spec": map[string]any{"serviceAccountName": "runner",
+					"containers": []any{map[string]any{"name": "c",
+						"image": "image-registry.openshift-image-registry.svc:5000/ci/app:latest"}}}},
+			// external image: must NOT match the stream
+			{"metadata": map[string]any{"name": "ext", "namespace": "ci"},
+				"spec": map[string]any{"containers": []any{map[string]any{"name": "c", "image": "quay.io/other/app:1"}}}},
+		},
+		"apps|deployments": {
+			{"metadata": map[string]any{"name": "web-dc", "namespace": "ci"},
+				"spec": map[string]any{"template": map[string]any{"spec": map[string]any{
+					"containers": []any{map[string]any{"name": "c",
+						"image": "image-registry.openshift-image-registry.svc:5000/ci/app@sha256:abc"}}}}}},
+		},
+		"rbac.authorization.k8s.io|clusterroles": {
+			obj("", "pusher-role", Object{"rules": []any{
+				map[string]any{"apiGroups": []any{"image.openshift.io"}, "resources": []any{"imagestreams/layers"}, "verbs": []any{"create"}}}}),
+		},
+		"rbac.authorization.k8s.io|rolebindings": {
+			obj("ci", "rb", Object{"metadata": map[string]any{"name": "rb", "namespace": "ci"},
+				"roleRef":  map[string]any{"kind": "ClusterRole", "name": "pusher-role"},
+				"subjects": []any{map[string]any{"kind": "User", "name": "pusher"}}}),
+		},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	have := map[string]bool{}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+	is := graph.ImageStreamID("ci", "app")
+	if !have[edgeKey(is, graph.PodID("ci", "web"), graph.EdgePulledBy)] {
+		t.Error("imagestream should be PulledBy the pod running it")
+	}
+	if !have[edgeKey(is, graph.WorkloadID("ci", "Deployment", "web-dc"), graph.EdgePulledBy)] {
+		t.Error("imagestream should be PulledBy the deployment running it (by digest)")
+	}
+	if have[edgeKey(is, graph.PodID("ci", "ext"), graph.EdgePulledBy)] {
+		t.Error("external image must not match the stream")
+	}
+	// Full poisoning path exists: pusher -> CanPushImage -> IS -> PulledBy -> pod.
+	if !have[edgeKey(graph.UserID("pusher"), is, graph.EdgeCanPushImage)] {
+		t.Error("pusher should be able to push to the stream")
+	}
+}

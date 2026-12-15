@@ -52,6 +52,7 @@ Conventions in the commands:
 |---|---|---|
 | `OSHCanTriggerBuild` | start/modify a Docker/Custom build (privileged build pod) | `oc adm policy who-can create builds.build.openshift.io -n <ns>` ; `oc get bc <bc> -n <ns> -o jsonpath='{.spec.strategy.type}'` |
 | `OSHCanPushImage` | push to an image stream (image poisoning) | `oc adm policy who-can create imagestreams/layers -n <ns>` |
+| `OSHPulledBy` | image stream → workload/pod that runs its image | `oc get pod <p> -n <ns> -o jsonpath='{..image}'` |
 | `OSHCanInstallOperator` | install an operator via OLM | `oc adm policy who-can create subscriptions.operators.coreos.com -n <ns>` |
 | `OSHCanWriteNodeConfig` | write MachineConfig = root on nodes | `oc auth can-i update machineconfigs.machineconfiguration.openshift.io --as=<subject>` |
 | `OSHCanMintCloudCred` | secret holds minted cloud credentials | `oc get secret <s> -n <ns> -o yaml` |

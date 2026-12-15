@@ -43,6 +43,7 @@ func Analyze(col *Collection, log *slog.Logger) *graph.Graph {
 	b.extras()     // ConfigMap findings, webhook and identity-provider inventory
 	b.tekton()     // OpenShift Pipelines SCC path
 	b.workloads()  // workload controllers -> their service accounts
+	b.imagePull()  // ImageStream -> workloads/pods that run it (poisoning blast radius)
 	b.network()    // NetworkPolicy isolation posture
 	b.dangling()   // dangling RBAC/SCC references to absent SAs/projects
 	b.tierZero()   // Phase 4

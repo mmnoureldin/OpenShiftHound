@@ -168,5 +168,10 @@
     "name": "OSH: Who can modify a workload and run as its SA",
     "description": "CanManageWorkload into a namespace, then the controllers there and the identities they run as.",
     "query": "MATCH p=(s)-[:OSHCanManageWorkload]->(ns:OSHNamespace)-[:OSHContains]->(w:OSHWorkload)-[:OSHRunsAs]->(:OSHServiceAccount) RETURN p LIMIT 200"
+  },
+  {
+    "name": "OSH: Image-poisoning blast radius",
+    "description": "From who can push to an image stream, through the workloads/pods that run it, to the identities they run as.",
+    "query": "MATCH p=(s)-[:OSHCanPushImage]->(is:OSHImageStream)-[:OSHPulledBy]->(w)-[:OSHRunsAs]->(:OSHServiceAccount) RETURN p LIMIT 300"
   }
 ]
