@@ -877,3 +877,102 @@ func TestAnnotations(t *testing.T) {
 }
 
 func contains(s, sub string) bool { return strings.Contains(s, sub) }
+
+func TestWorkloadsNetworkBlastRadius(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces":      {obj("", "open", nil), obj("", "isolated", nil)},
+		"|nodes":           {obj("", "node-a", nil)},
+		"|serviceaccounts": {obj("open", "runner", nil)},
+		"|pods": {
+			{"metadata": map[string]any{"name": "web-x", "namespace": "open", "labels": map[string]any{"app": "web"}},
+				"spec": map[string]any{"serviceAccountName": "runner", "nodeName": "node-a"}},
+			{"metadata": map[string]any{"name": "db-y", "namespace": "isolated", "labels": map[string]any{"app": "db"}},
+				"spec": map[string]any{"nodeName": "node-a"}},
+		},
+		"apps|deployments": {
+			{"metadata": map[string]any{"name": "web", "namespace": "open"},
+				"spec": map[string]any{"template": map[string]any{
+					"spec": map[string]any{"serviceAccountName": "runner",
+						"containers": []any{map[string]any{"name": "c",
+							"securityContext": map[string]any{"privileged": true}}}}}}},
+		},
+		"networking.k8s.io|networkpolicies": {
+			// default-deny-ingress in "isolated"
+			{"metadata": map[string]any{"name": "deny-all", "namespace": "isolated"},
+				"spec": map[string]any{"podSelector": map[string]any{}, "policyTypes": []any{"Ingress"}}},
+		},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	props := map[string]map[string]any{}
+	for _, n := range g.Nodes() {
+		props[n.ID] = n.Properties
+	}
+	have := map[string]bool{}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+
+	// Workload node + RunsAs + privileged template -> node escape.
+	wid := graph.WorkloadID("open", "Deployment", "web")
+	if props[wid]["privileged_template"] != true || props[wid]["serviceaccount"] != "runner" {
+		t.Errorf("workload node wrong: %+v", props[wid])
+	}
+	if !have[edgeKey(wid, graph.ServiceAccountID("open", "runner"), graph.EdgeRunsAs)] {
+		t.Error("workload should RunsAs its service account")
+	}
+	if !have[edgeKey(wid, graph.NodeID("node-a"), graph.EdgeCanEscapeToNode)] {
+		t.Error("privileged workload template should reach the node")
+	}
+	// Network posture.
+	if props[graph.NamespaceID("isolated")]["default_deny_ingress"] != true {
+		t.Error("isolated ns should be default-deny-ingress")
+	}
+	if props[graph.NamespaceID("open")]["has_networkpolicies"] != false {
+		t.Error("open ns should have no network policies")
+	}
+	if props[graph.PodID("isolated", "db-y")]["network_isolated"] != true {
+		t.Error("pod in default-deny ns should be network_isolated")
+	}
+	if props[graph.PodID("open", "web-x")]["network_isolated"] != false {
+		t.Error("pod in open ns should not be network_isolated")
+	}
+	// Node blast radius.
+	if !have[edgeKey(graph.NodeID("node-a"), graph.PodID("open", "web-x"), graph.EdgeHostsPod)] {
+		t.Error("node should host the pod (blast radius)")
+	}
+}
+
+func TestOperatorInstallEscalation(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces":             {obj("", "ops", nil)},
+		"user.openshift.io|users": {obj("", "op", nil)},
+		"rbac.authorization.k8s.io|clusterroles": {
+			obj("", "sub-creator", Object{"rules": []any{
+				map[string]any{"apiGroups": []any{"operators.coreos.com"}, "resources": []any{"subscriptions"}, "verbs": []any{"create"}}}}),
+		},
+		"rbac.authorization.k8s.io|rolebindings": {
+			obj("ops", "rb", Object{"metadata": map[string]any{"name": "rb", "namespace": "ops"},
+				"roleRef":  map[string]any{"kind": "ClusterRole", "name": "sub-creator"},
+				"subjects": []any{map[string]any{"kind": "User", "name": "op"}}}),
+		},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	have := map[string]bool{}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+	if !have[edgeKey(graph.UserID("op"), graph.NamespaceID("ops"), graph.EdgeCanInstallOperator)] {
+		t.Error("op should be able to install operators in ops")
+	}
+	if !have[edgeKey(graph.UserID("op"), graph.ClusterRoleID("cluster-admin"), graph.EdgeCanEscalate)] {
+		t.Error("operator install should be a path to cluster-admin")
+	}
+}

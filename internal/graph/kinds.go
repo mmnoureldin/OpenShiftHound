@@ -39,6 +39,7 @@ const (
 	KindConfigMap        = "OSHConfigMap"        // a ConfigMap flagged for a hardcoded credential
 	KindWebhook          = "OSHWebhook"          // a validating/mutating admission webhook configuration
 	KindIdentityProvider = "OSHIdentityProvider" // a configured OAuth identity provider
+	KindWorkload         = "OSHWorkload"         // a workload controller (Deployment/DaemonSet/StatefulSet/Job/CronJob/DeploymentConfig)
 	KindAbsentProject    = "OSHAbsentProject"    // a project referenced by a grant but not yet created
 	// KindAbsentServiceAccount tags a ServiceAccount node that is referenced by
 	// an RBAC binding or SCC grant but was not found in the cluster: creating it
@@ -57,6 +58,7 @@ const (
 	EdgeRunsAs       = "OSHRunsAs"       // Pod -> ServiceAccount (the identity it runs with)
 	EdgeMountsSecret = "OSHMountsSecret" // Pod -> Secret (mounted or referenced)
 	EdgeScheduledOn  = "OSHScheduledOn"  // Pod -> Node (where it runs)
+	EdgeHostsPod     = "OSHHostsPod"     // Node -> Pod (node compromise yields the pod's SA token)
 
 	// RBAC abuse (Phase 2)
 	EdgeHasRole           = "OSHHasRole"           // subject -> Role/ClusterRole it is bound to

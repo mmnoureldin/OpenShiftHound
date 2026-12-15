@@ -20,9 +20,10 @@ Conventions in the commands:
 | `OSHHasIdentity` | user authenticates via this IdP identity | `oc get user <u> -o jsonpath='{.identities}'` |
 | `OSHUsesProvider` | identity comes from this identity provider | `oc get oauth cluster -o jsonpath='{.spec.identityProviders}'` |
 | `OSHContains` | namespace contains the object | `oc get -n <ns> all,sa,secrets,configmaps` |
-| `OSHRunsAs` | pod runs as this service account | `oc get pod <p> -n <ns> -o jsonpath='{.spec.serviceAccountName}'` |
+| `OSHRunsAs` | pod/workload runs as this service account | `oc get pod <p> -n <ns> -o jsonpath='{.spec.serviceAccountName}'` (workload: `oc get <kind> <w> -n <ns> -o jsonpath='{.spec.template.spec.serviceAccountName}'`) |
 | `OSHMountsSecret` | pod mounts/references the secret | `oc get pod <p> -n <ns> -o jsonpath='{.spec.volumes}'` |
 | `OSHScheduledOn` | pod runs on this node | `oc get pod <p> -n <ns> -o jsonpath='{.spec.nodeName}'` |
+| `OSHHostsPod` | node → pod it runs (node compromise = the pod's token) | `oc get pods -A --field-selector spec.nodeName=<node> -o wide` |
 
 ## RBAC abuse
 
@@ -81,3 +82,5 @@ Conventions in the commands:
 | `OSHRoute` / `insecure=true` | Route served over cleartext (no TLS) | `oc get route <r> -n <ns> -o jsonpath='{.spec.tls}'` |
 | `OSHNamespace` / `psa_exempt=true` | SCC/PSA not enforced (run-level or default project) | `oc get ns <ns> -o jsonpath='{.metadata.labels}'` |
 | `OSHNamespace` / `privileged_pod_creatable=true` | a privileged pod can be created here | — (see `psa_enforce` / exemptions) |
+| `OSHNamespace` / `has_networkpolicies=false` | flat network: no NetworkPolicy isolation | `oc get networkpolicies -n <ns>` |
+| `OSHWorkload` / `privileged_template=true` | controller's pod template is privileged/host | `oc get <kind> <w> -n <ns> -o yaml` |

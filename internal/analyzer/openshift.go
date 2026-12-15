@@ -113,6 +113,11 @@ func (b *Builder) operators() {
 			b.g.AddEdge(subID, graph.NamespaceID(ns), graph.EdgeCanInstallOperator,
 				map[string]any{"reason": "can create OLM Subscription/OperatorGroup"})
 		}
+		// Installing an arbitrary operator runs its InstallPlan with the OLM
+		// operator's privileges and typically yields a cluster-admin-equivalent
+		// operator service account, so treat it as a path to cluster-admin.
+		b.g.AddEdge(subID, graph.ClusterRoleID("cluster-admin"), graph.EdgeCanEscalate,
+			map[string]any{"reason": "can install an OLM operator (operator SA is typically cluster-admin)"})
 	})
 }
 

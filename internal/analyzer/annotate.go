@@ -65,6 +65,11 @@ func edgeHelp(e *graph.Edge, s, t *graph.Node) (desc, oc string) {
 		return "The namespace/project contains this object.",
 			"oc get -n " + firstNonEmpty(tns, nsOf(s)) + " all,sa,secrets,configmaps"
 	case graph.EdgeRunsAs:
+		if hasKind(s, graph.KindWorkload) {
+			wk, _ := s.Properties["workloadkind"].(string)
+			return "The controller's pods run with this service account's token.",
+				"oc get " + wk + " " + subj + nsOf(s).flag() + " -o jsonpath='{.spec.template.spec.serviceAccountName}{\"\\n\"}'"
+		}
 		return "The pod runs with this service account's token.",
 			"oc get pod " + subj + nsOf(s).flag() + " -o jsonpath='{.spec.serviceAccountName}{\"\\n\"}'"
 	case graph.EdgeMountsSecret:
@@ -73,6 +78,9 @@ func edgeHelp(e *graph.Edge, s, t *graph.Node) (desc, oc string) {
 	case graph.EdgeScheduledOn:
 		return "The pod is scheduled on this node.",
 			"oc get pod " + subj + nsOf(s).flag() + " -o jsonpath='{.spec.nodeName}{\"\\n\"}'"
+	case graph.EdgeHostsPod:
+		return "This pod runs on the node; compromising the node yields its service-account token.",
+			"oc get pods -A --field-selector spec.nodeName=" + subj + " -o wide"
 	case graph.EdgeHasRole:
 		return "Holds this (cluster)role via a binding.",
 			"oc get clusterrolebindings,rolebindings -A -o wide | grep -w " + quote(subj)

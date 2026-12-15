@@ -168,6 +168,13 @@
         "name": "ghost",
         "color": "#922B21"
       }
+    },
+    "OSHWorkload": {
+      "icon": {
+        "type": "font-awesome",
+        "name": "layer-group",
+        "color": "#2C3E50"
+      }
     }
   }
 }

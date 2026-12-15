@@ -148,5 +148,25 @@
     "name": "OSH: Tekton namespaces with an SCC override",
     "description": "Namespaces whose operator.tekton.dev/scc annotation requests a non-default SCC for pipeline workloads.",
     "query": "MATCH (ns:OSHNamespace) WHERE ns.tekton_scc_override IS NOT NULL RETURN ns"
+  },
+  {
+    "name": "OSH: Flat-network namespaces (no NetworkPolicy)",
+    "description": "Namespaces with no NetworkPolicy - no network isolation between pods.",
+    "query": "MATCH (ns:OSHNamespace) WHERE ns.has_networkpolicies = false RETURN ns"
+  },
+  {
+    "name": "OSH: Privileged workload templates",
+    "description": "Workload controllers whose pod template is privileged/host - every pod they create can escape.",
+    "query": "MATCH p=(w:OSHWorkload)-[:OSHCanEscapeToNode]->(:OSHNode) WHERE w.privileged_template = true RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH: Node blast radius (node -> service accounts)",
+    "description": "From a node, the pods it hosts and the service-account tokens exposed by compromising it.",
+    "query": "MATCH p=(n:OSHNode)-[:OSHHostsPod]->(:OSHPod)-[:OSHRunsAs]->(:OSHServiceAccount) RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH: Who can modify a workload and run as its SA",
+    "description": "CanManageWorkload into a namespace, then the controllers there and the identities they run as.",
+    "query": "MATCH p=(s)-[:OSHCanManageWorkload]->(ns:OSHNamespace)-[:OSHContains]->(w:OSHWorkload)-[:OSHRunsAs]->(:OSHServiceAccount) RETURN p LIMIT 200"
   }
 ]

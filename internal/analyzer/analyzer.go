@@ -42,6 +42,8 @@ func Analyze(col *Collection, log *slog.Logger) *graph.Graph {
 	b.admission()  // Kyverno / ValidatingAdmissionPolicy coverage
 	b.extras()     // ConfigMap findings, webhook and identity-provider inventory
 	b.tekton()     // OpenShift Pipelines SCC path
+	b.workloads()  // workload controllers -> their service accounts
+	b.network()    // NetworkPolicy isolation posture
 	b.dangling()   // dangling RBAC/SCC references to absent SAs/projects
 	b.tierZero()   // Phase 4
 	b.annotate()   // attach oc verification commands to every edge/finding

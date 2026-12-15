@@ -168,6 +168,8 @@ func (b *Builder) pods() {
 		if nodeName := str(o, "spec", "nodeName"); nodeName != "" {
 			b.g.AddNode(graph.NodeID(nodeName), graph.KindNode, nodeName, nil)
 			b.g.AddEdge(id, graph.NodeID(nodeName), graph.EdgeScheduledOn, nil)
+			// Blast radius: compromising the node yields this pod's SA token.
+			b.g.AddEdge(graph.NodeID(nodeName), id, graph.EdgeHostsPod, nil)
 		}
 
 		b.podSecrets(o, ns, id)
