@@ -107,7 +107,10 @@ func (b *Builder) emitGrant(gr rbac.Grant) {
 				// Named SAs: a resourceName is the SA name, scoped to the
 				// grant's namespace.
 				for _, n := range names {
-					b.g.AddEdge(subID, graph.ServiceAccountID(scope, n), graph.EdgeCanImpersonate, nil)
+					saID := graph.ServiceAccountID(scope, n)
+					b.g.AddNode(saID, graph.KindServiceAccount, graph.SAUsername(scope, n),
+						map[string]any{"namespace": scope, "saname": n})
+					b.g.AddEdge(subID, saID, graph.EdgeCanImpersonate, nil)
 				}
 			default:
 				// Cluster-wide + named: the name is namespace-ambiguous; connect

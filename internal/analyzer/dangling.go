@@ -110,6 +110,9 @@ func (b *Builder) dangling() {
 
 // hasKind reports whether a node carries the given kind.
 func hasKind(n *graph.Node, kind string) bool {
+	if n == nil {
+		return false
+	}
 	for _, k := range n.Kinds {
 		if k == kind {
 			return true
