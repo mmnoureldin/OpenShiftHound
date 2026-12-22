@@ -21,7 +21,7 @@ Conventions in the commands:
 | `OSHUsesProvider` | identity comes from this identity provider | `oc get oauth cluster -o jsonpath='{.spec.identityProviders}'` |
 | `OSHContains` | namespace contains the object | `oc get -n <ns> all,sa,secrets,configmaps` |
 | `OSHRunsAs` | pod/workload runs as this service account | `oc get pod <p> -n <ns> -o jsonpath='{.spec.serviceAccountName}'` (workload: `oc get <kind> <w> -n <ns> -o jsonpath='{.spec.template.spec.serviceAccountName}'`) |
-| `OSHMountsSecret` | pod mounts/references the secret | `oc get pod <p> -n <ns> -o jsonpath='{.spec.volumes}'` |
+| `OSHMountsSecret` | pod/workload mounts or references the secret (volume, projected, imagePullSecret, env/envFrom; `via` says how) | `oc get pod <p> -n <ns> -o jsonpath='{.spec.volumes}'` |
 | `OSHScheduledOn` | pod runs on this node | `oc get pod <p> -n <ns> -o jsonpath='{.spec.nodeName}'` |
 | `OSHHostsPod` | node → pod it runs (node compromise = the pod's token) | `oc get pods -A --field-selector spec.nodeName=<node> -o wide` |
 

@@ -14,6 +14,9 @@ import (
 // --scan-configmaps) into nodes. Only flagged ConfigMaps become nodes, so the
 // graph stays focused on findings rather than every ConfigMap in the cluster.
 func (b *Builder) configMaps() {
+	// Flagged ConfigMap names per namespace, so we can link the pods/workloads
+	// that consume one.
+	flagged := map[string]bool{} // "ns/name"
 	for _, o := range b.col.Get("", "configmaps") {
 		findings := slice(o, "oshFindings")
 		if len(findings) == 0 {
@@ -33,12 +36,38 @@ func (b *Builder) configMaps() {
 			"detectors":       strings.Join(dedup(detectors), ","),
 		})
 		b.contains(ns, id)
+		flagged[ns+"/"+nm] = true
 		// A private key or cloud key in a ConfigMap is as good as a Tier Zero
 		// secret: flag the worst detectors.
 		for _, d := range detectors {
 			if d == "private-key-block" || d == "aws-access-key-id" {
 				b.g.MarkTierZero(id)
 			}
+		}
+	}
+	if len(flagged) == 0 {
+		return
+	}
+	// Link pods and workloads that mount a flagged ConfigMap (volume, projected,
+	// or env) to it, so "consumes a ConfigMap holding a credential" is a path.
+	linkRefs := func(ns, holderID string, o Object) {
+		for _, cm := range configMapRefs(o) {
+			if flagged[ns+"/"+cm] {
+				b.g.AddEdge(holderID, graph.ConfigMapID(ns, cm), graph.EdgeMountsSecret,
+					map[string]any{"via": "configmap"})
+			}
+		}
+	}
+	for _, o := range b.col.Get("", "pods") {
+		linkRefs(namespace(o), graph.PodID(namespace(o), name(o)), o)
+	}
+	for _, spec := range []struct{ group, resource, kind string }{
+		{"apps", "deployments", "Deployment"}, {"apps", "daemonsets", "DaemonSet"},
+		{"apps", "statefulsets", "StatefulSet"}, {"batch", "jobs", "Job"},
+		{"batch", "cronjobs", "CronJob"}, {"apps.openshift.io", "deploymentconfigs", "DeploymentConfig"},
+	} {
+		for _, o := range b.col.Get(spec.group, spec.resource) {
+			linkRefs(namespace(o), graph.WorkloadID(namespace(o), spec.kind, name(o)), podTemplateOf(o, spec.kind))
 		}
 	}
 }

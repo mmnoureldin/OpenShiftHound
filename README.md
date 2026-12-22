@@ -36,8 +36,9 @@ cd OpenShiftHound
 make build                   # needs Go 1.24+
 
 oc login https://api.cluster.example.com:6443
-./bin/openshifthound whoami  # who am I, and what can I read?
-./bin/openshifthound collect # writes ./openshifthound-<host>-<time>/
+./bin/openshifthound check    # preflight: reachable? authenticated? APIs listable?
+./bin/openshifthound whoami   # who am I, and what can I read?
+./bin/openshifthound collect  # writes ./openshifthound-<host>-<time>/
 ./bin/openshifthound analyze ./openshifthound-<host>-<time>  # writes openshifthound-graph.json
 ```
 

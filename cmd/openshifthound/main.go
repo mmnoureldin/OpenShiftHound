@@ -76,6 +76,8 @@ func main() {
 	switch os.Args[1] {
 	case "whoami":
 		err = runWhoAmI(ctx, os.Args[2:])
+	case "check", "preflight":
+		err = runCheck(ctx, os.Args[2:])
 	case "collect":
 		err = runCollect(ctx, os.Args[2:])
 	case "analyze", "analyse":
@@ -110,6 +112,8 @@ Usage:
   openshifthound <command> [flags]
 
 Commands:
+  check     Preflight: verify the cluster is reachable, you are authenticated,
+            and the required APIs are served and listable (run this first)
   whoami    Show the current identity and which resources it may list
   collect   Collect raw cluster data into an output folder
   analyze   Turn a collection folder into BloodHound OpenGraph JSON
@@ -460,6 +464,178 @@ func runCollect(ctx context.Context, args []string) error {
 
 	if ctx.Err() != nil {
 		return errors.New("interrupted: output is partial (see manifest.json)")
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// check (preflight)
+// ---------------------------------------------------------------------------
+
+// criticalResources are the resources collection needs to produce a meaningful
+// graph. If none of these are listable, there is no point collecting.
+var criticalResources = []schema.GroupResource{
+	{Group: "rbac.authorization.k8s.io", Resource: "clusterroles"},
+	{Group: "rbac.authorization.k8s.io", Resource: "clusterrolebindings"},
+	{Group: "rbac.authorization.k8s.io", Resource: "roles"},
+	{Group: "rbac.authorization.k8s.io", Resource: "rolebindings"},
+	{Group: "security.openshift.io", Resource: "securitycontextconstraints"},
+	{Group: "", Resource: "pods"},
+	{Group: "", Resource: "serviceaccounts"},
+}
+
+// coreResources are the subset without which the graph has essentially no
+// attack paths. Missing any of these is a hard failure.
+var coreResources = map[string]bool{
+	"clusterroles.rbac.authorization.k8s.io":        true,
+	"clusterrolebindings.rbac.authorization.k8s.io": true,
+	"pods": true,
+	"securitycontextconstraints.security.openshift.io": true,
+}
+
+type checkStep struct {
+	Name   string `json:"name"`
+	Status string `json:"status"` // PASS | WARN | FAIL
+	Detail string `json:"detail,omitempty"`
+}
+
+func grName(gr schema.GroupResource) string {
+	if gr.Group == "" {
+		return gr.Resource
+	}
+	return gr.Resource + "." + gr.Group
+}
+
+func runCheck(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("check", flag.ContinueOnError)
+	c := addCommonFlags(fs)
+	asJSON := fs.Bool("json", false, "print the result as JSON")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	log := newLogger(c.verbose)
+
+	var steps []checkStep
+	ready := true
+	add := func(name, status, detail string) {
+		steps = append(steps, checkStep{name, status, detail})
+		if status == "FAIL" {
+			ready = false
+		}
+	}
+
+	// 1. Connect (build the client config from the auth chain).
+	cl, err := c.connect(log)
+	if err != nil {
+		add("Connect", "FAIL", err.Error())
+		return reportCheck(steps, ready, "", "", nil, *asJSON)
+	}
+	add("Connect", "PASS", "auth source: "+string(cl.source))
+
+	// 2. API server reachable (and TLS valid).
+	serverVersion := ""
+	if v, verr := cl.cs.Discovery().ServerVersion(); verr != nil {
+		add("API server reachable", "FAIL", verr.Error())
+		return reportCheck(steps, ready, cl.cfg.Host, "", nil, *asJSON)
+	} else {
+		serverVersion = v.GitVersion
+		add("API server reachable", "PASS", cl.cfg.Host+" ("+serverVersion+")")
+	}
+
+	// 3. Authentication works.
+	id, err := whoAmI(ctx, cl)
+	if err != nil {
+		add("Authentication", "FAIL", err.Error())
+		return reportCheck(steps, ready, cl.cfg.Host, serverVersion, nil, *asJSON)
+	}
+	add("Authentication", "PASS", "user: "+id.Username)
+
+	// 4. Required APIs are served by this cluster.
+	resolved, _, _, derr := collector.Resolve(cl.cs.Discovery(), collector.DefaultTargets)
+	if derr != nil {
+		add("API discovery", "WARN", derr.Error())
+	}
+	served := map[string]bool{}
+	for _, r := range resolved {
+		served[grName(schema.GroupResource{Group: r.Group, Resource: r.Resource})] = true
+	}
+	var missingCore, missingOther []string
+	for _, gr := range criticalResources {
+		if !served[grName(gr)] {
+			if coreResources[grName(gr)] {
+				missingCore = append(missingCore, grName(gr))
+			} else {
+				missingOther = append(missingOther, grName(gr))
+			}
+		}
+	}
+	switch {
+	case len(missingCore) > 0:
+		add("Required APIs served", "FAIL", "core APIs not served: "+strings.Join(missingCore, ", "))
+	case len(missingOther) > 0:
+		add("Required APIs served", "WARN", "not served: "+strings.Join(missingOther, ", "))
+	default:
+		add("Required APIs served", "PASS", "all core RBAC/SCC/pod APIs present")
+	}
+
+	// 5. Access: can we list the critical resources?
+	access := identity.CanList(ctx, cl.cs, criticalResources)
+	var allowed, denied []string
+	deniedCore := false
+	for _, a := range access {
+		n := grName(schema.GroupResource{Group: a.Group, Resource: a.Resource})
+		if a.Allowed {
+			allowed = append(allowed, n)
+		} else {
+			denied = append(denied, n)
+			if coreResources[n] {
+				deniedCore = true
+			}
+		}
+	}
+	switch {
+	case len(allowed) == 0:
+		add("List access", "FAIL", "cannot list any required resource (need cluster-reader or deploy/rbac.yaml)")
+	case deniedCore:
+		add("List access", "WARN", "core resource not listable cluster-wide: "+strings.Join(denied, ", ")+" (namespace fallback may still apply)")
+	case len(denied) > 0:
+		add("List access", "WARN", "not listable: "+strings.Join(denied, ", "))
+	default:
+		add("List access", "PASS", "all required resources listable")
+	}
+
+	return reportCheck(steps, ready, cl.cfg.Host, serverVersion, &id, *asJSON)
+}
+
+// reportCheck prints the preflight result and returns a non-nil error when the
+// run is not ready (so the process exits non-zero).
+func reportCheck(steps []checkStep, ready bool, server, version string, id *identity.Identity, asJSON bool) error {
+	if asJSON {
+		out := struct {
+			Ready         bool               `json:"ready"`
+			Server        string             `json:"server,omitempty"`
+			ServerVersion string             `json:"serverVersion,omitempty"`
+			Identity      *identity.Identity `json:"identity,omitempty"`
+			Checks        []checkStep        `json:"checks"`
+		}{ready, server, version, id, steps}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(out)
+	} else {
+		tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		for _, s := range steps {
+			fmt.Fprintf(tw, "[%s]\t%s\t%s\n", s.Status, s.Name, s.Detail)
+		}
+		tw.Flush()
+		fmt.Println()
+		if ready {
+			fmt.Println("READY — the cluster is reachable and collection can proceed. Next: openshifthound collect")
+		} else {
+			fmt.Println("NOT READY — fix the FAIL item(s) above before collecting.")
+		}
+	}
+	if !ready {
+		return errors.New("preflight checks failed")
 	}
 	return nil
 }

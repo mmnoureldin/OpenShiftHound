@@ -176,18 +176,65 @@ func (b *Builder) pods() {
 	}
 }
 
-// podSecrets links a pod to the secrets it mounts or references.
+// podSecrets links a pod to the secrets it mounts or references — as a volume,
+// a projected-volume source, an imagePullSecret, or an environment variable
+// (env.valueFrom.secretKeyRef / envFrom.secretRef). Each edge records how the
+// secret reaches the pod in its "via" property.
 func (b *Builder) podSecrets(o Object, ns, podID string) {
+	secret := func(name, via string) {
+		if name != "" {
+			b.g.AddEdge(podID, graph.SecretID(ns, name), graph.EdgeMountsSecret, map[string]any{"via": via})
+		}
+	}
 	for _, v := range slice(o, "spec", "volumes") {
-		if s := str(v, "secret", "secretName"); s != "" {
-			b.g.AddEdge(podID, graph.SecretID(ns, s), graph.EdgeMountsSecret, nil)
+		secret(str(v, "secret", "secretName"), "volume")
+		for _, src := range slice(v, "projected", "sources") {
+			secret(str(src, "secret", "name"), "projected")
 		}
 	}
 	for _, ips := range slice(o, "spec", "imagePullSecrets") {
 		if s := str(ips, "name"); s != "" {
-			b.g.AddEdge(podID, graph.SecretID(ns, s), graph.EdgeMountsSecret, map[string]any{"pullsecret": true})
+			b.g.AddEdge(podID, graph.SecretID(ns, s), graph.EdgeMountsSecret,
+				map[string]any{"via": "imagePullSecret", "pullsecret": true})
 		}
 	}
+	for _, c := range containersOf(o) {
+		for _, e := range slice(c, "env") {
+			secret(str(e, "valueFrom", "secretKeyRef", "name"), "env")
+		}
+		for _, ef := range slice(c, "envFrom") {
+			secret(str(ef, "secretRef", "name"), "envFrom")
+		}
+	}
+}
+
+// configMapRefs returns the names of ConfigMaps a pod/template references, via a
+// volume, a projected-volume source, or an environment variable.
+func configMapRefs(o Object) []string {
+	var out []string
+	for _, v := range slice(o, "spec", "volumes") {
+		if n := str(v, "configMap", "name"); n != "" {
+			out = append(out, n)
+		}
+		for _, src := range slice(v, "projected", "sources") {
+			if n := str(src, "configMap", "name"); n != "" {
+				out = append(out, n)
+			}
+		}
+	}
+	for _, c := range containersOf(o) {
+		for _, e := range slice(c, "env") {
+			if n := str(e, "valueFrom", "configMapKeyRef", "name"); n != "" {
+				out = append(out, n)
+			}
+		}
+		for _, ef := range slice(c, "envFrom") {
+			if n := str(ef, "configMapRef", "name"); n != "" {
+				out = append(out, n)
+			}
+		}
+	}
+	return dedup(out)
 }
 
 // contains draws Namespace -> object, creating the namespace node if the

@@ -63,7 +63,40 @@ openshifthound whoami --server https://api.lab:6443 --insecure-skip-tls-verify
 
 ---
 
-## 2. `whoami`: check identity and access first
+## 2. `check`: preflight (run this first)
+
+`check` is a separate, read-only action that tells you whether a collection can
+succeed before you run one. It verifies, in order: the client config builds, the
+API server is reachable (and TLS is valid), authentication works, the required
+APIs (RBAC, SCC, pods) are served by the cluster, and those resources are
+listable with your token.
+
+```bash
+openshifthound check
+```
+
+```
+[PASS]  Connect                auth source: kubeconfig
+[PASS]  API server reachable   https://api.cluster.example.com:6443 (v1.31.6)
+[PASS]  Authentication         user: system:serviceaccount:openshifthound:openshifthound
+[PASS]  Required APIs served   all core RBAC/SCC/pod APIs present
+[PASS]  List access            all required resources listable
+
+READY — the cluster is reachable and collection can proceed. Next: openshifthound collect
+```
+
+It exits `0` when ready (warnings are allowed) and non-zero when a hard check
+fails (unreachable, not authenticated, core APIs missing or nothing listable),
+so you can gate collection in a script:
+
+```bash
+openshifthound check && openshifthound collect
+```
+
+`--json` prints the same result as JSON. All authentication flags from section 1
+apply.
+
+## 3. `whoami`: identity and access detail
 
 Always run this before collecting. It is quick and makes no changes.
 
@@ -91,7 +124,7 @@ Anything marked `no` will be missing from the graph. A missing edge then means "
 
 ---
 
-## 3. `collect`: gather raw data
+## 4. `collect`: gather raw data
 
 ```bash
 openshifthound collect
@@ -158,7 +191,7 @@ Filtered-out resources are listed in `manifest.json` under `missing`, so the ana
 
 ---
 
-## 4. Output format
+## 5. Output format
 
 ```
 openshifthound-api.cluster.example.com-20261209T105200Z/
@@ -200,7 +233,7 @@ jq -r '.items[] | select(.metadata.annotations["openshift.io/scc"]=="privileged"
 
 ---
 
-## 5. Troubleshooting
+## 6. Troubleshooting
 
 | Message | Cause and fix |
 |---|---|
@@ -215,7 +248,7 @@ jq -r '.items[] | select(.metadata.annotations["openshift.io/scc"]=="privileged"
 
 ---
 
-## 6. Running inside the cluster
+## 7. Running inside the cluster
 
 The collector can run as a Job using the read-only service account from `deploy/rbac.yaml`. It then authenticates with the pod's own token, so you pass no credentials.
 
@@ -238,7 +271,7 @@ The pod keeps running for one hour after collecting so you have time to copy the
 
 ---
 
-## 7. Validating detections (test lab)
+## 8. Validating detections (test lab)
 
 `deploy/lab/` contains deliberately insecure manifests, one per relationship
 OpenShiftHound detects (privileged pods, an over-broad secret reader, a

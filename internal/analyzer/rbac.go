@@ -98,12 +98,30 @@ func (b *Builder) emitGrant(gr rbac.Grant) {
 		b.impersonate(subID, r, "groups", graph.GroupID, b.inv.groups)
 		if r.AllowsResource("", "serviceaccounts") {
 			names, all := r.TargetNames()
-			if all {
+			switch {
+			case all:
 				for _, s := range b.inv.sas {
 					b.g.AddEdge(subID, graph.ServiceAccountID(s.ns, s.name), graph.EdgeCanImpersonate, nil)
 				}
+			case scope != "":
+				// Named SAs: a resourceName is the SA name, scoped to the
+				// grant's namespace.
+				for _, n := range names {
+					b.g.AddEdge(subID, graph.ServiceAccountID(scope, n), graph.EdgeCanImpersonate, nil)
+				}
+			default:
+				// Cluster-wide + named: the name is namespace-ambiguous; connect
+				// to every collected SA with that name.
+				want := map[string]bool{}
+				for _, n := range names {
+					want[n] = true
+				}
+				for _, s := range b.inv.sas {
+					if want[s.name] {
+						b.g.AddEdge(subID, graph.ServiceAccountID(s.ns, s.name), graph.EdgeCanImpersonate, nil)
+					}
+				}
 			}
-			_ = names // SA impersonation by bare name is namespace-ambiguous; only wildcard handled
 		}
 	}
 

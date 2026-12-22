@@ -1,6 +1,7 @@
 package analyzer
 
 import (
+	"encoding/json"
 	"strings"
 
 	"github.com/mmnoureldin/OpenShiftHound/internal/graph"
@@ -76,11 +77,64 @@ func (b *Builder) imagePull() {
 		{"batch", "cronjobs", "CronJob"}, {"apps.openshift.io", "deploymentconfigs", "DeploymentConfig"},
 	} {
 		for _, o := range b.col.Get(spec.group, spec.resource) {
+			wid := graph.WorkloadID(namespace(o), spec.kind, name(o))
 			tmpl := podTemplateOf(o, spec.kind)
-			link(graph.WorkloadID(namespace(o), spec.kind, name(o)), containerImages(tmpl))
+			link(wid, containerImages(tmpl))
+			// Deployments/DeploymentConfigs can track an ImageStreamTag via the
+			// image.openshift.io/triggers annotation (or DC spec.triggers), even
+			// when the template image is a placeholder. Resolve those too.
+			for _, tr := range triggerImageStreams(o, namespace(o)) {
+				if isID, ok := nsNameToIS[tr.key]; ok {
+					b.g.AddEdge(isID, wid, graph.EdgePulledBy, nil)
+				}
+			}
 		}
 	}
 }
+
+// triggerImageStreams returns the "<ns>/<name>" keys of image streams a
+// workload tracks via the image.openshift.io/triggers annotation or a
+// DeploymentConfig's ImageChange triggers. defaultNS is the workload's namespace.
+func triggerImageStreams(o Object, defaultNS string) []triggerRef {
+	var out []triggerRef
+	add := func(ns, isTag string) {
+		if isTag == "" {
+			return
+		}
+		is := isTag
+		if i := strings.LastIndex(is, ":"); i >= 0 { // strip the :tag
+			is = is[:i]
+		}
+		if ns == "" {
+			ns = defaultNS
+		}
+		out = append(out, triggerRef{ns, ns + "/" + is})
+	}
+	// Annotation form (Deployments/DaemonSets/...): a JSON array of triggers.
+	if raw := annotation(o, "image.openshift.io/triggers"); raw != "" {
+		var triggers []struct {
+			From struct {
+				Kind, Name, Namespace string
+			} `json:"from"`
+		}
+		if json.Unmarshal([]byte(raw), &triggers) == nil {
+			for _, t := range triggers {
+				if t.From.Kind == "ImageStreamTag" {
+					add(t.From.Namespace, t.From.Name)
+				}
+			}
+		}
+	}
+	// DeploymentConfig form: spec.triggers[].imageChangeParams.from.
+	for _, t := range slice(o, "spec", "triggers") {
+		if str(t, "type") == "ImageChange" {
+			add(str(t, "imageChangeParams", "from", "namespace"), str(t, "imageChangeParams", "from", "name"))
+		}
+	}
+	return out
+}
+
+type triggerRef struct{ ns, key string }
 
 // containerImages returns the image of every container in a pod/template.
 func containerImages(o Object) []string {

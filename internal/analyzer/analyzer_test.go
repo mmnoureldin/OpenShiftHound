@@ -1035,3 +1035,98 @@ func TestImagePullBlastRadius(t *testing.T) {
 		t.Error("pusher should be able to push to the stream")
 	}
 }
+
+func TestSecretAndConfigMapRefs(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces": {obj("", "ci", nil)},
+		"|configmaps": {obj("ci", "leaky", Object{"oshFindings": []any{
+			map[string]any{"key": "AWS_SECRET_ACCESS_KEY", "detector": "aws-access-key-id", "preview": "AK… (20 chars)"}}})},
+		"|pods": {
+			{"metadata": map[string]any{"name": "app", "namespace": "ci"},
+				"spec": map[string]any{
+					"volumes": []any{
+						map[string]any{"name": "cm", "configMap": map[string]any{"name": "leaky"}},
+						map[string]any{"name": "proj", "projected": map[string]any{"sources": []any{
+							map[string]any{"secret": map[string]any{"name": "proj-secret"}}}}},
+					},
+					"containers": []any{map[string]any{"name": "c",
+						"env": []any{map[string]any{"name": "TOKEN",
+							"valueFrom": map[string]any{"secretKeyRef": map[string]any{"name": "env-secret"}}}},
+						"envFrom": []any{map[string]any{"secretRef": map[string]any{"name": "envfrom-secret"}}}}},
+				}},
+		},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	have := map[string]bool{}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+	pod := graph.PodID("ci", "app")
+	for _, sec := range []string{"proj-secret", "env-secret", "envfrom-secret"} {
+		if !have[edgeKey(pod, graph.SecretID("ci", sec), graph.EdgeMountsSecret)] {
+			t.Errorf("pod should mount secret %s", sec)
+		}
+	}
+	// ConfigMap with an embedded secret, consumed as a volume, is linked.
+	if !have[edgeKey(pod, graph.ConfigMapID("ci", "leaky"), graph.EdgeMountsSecret)] {
+		t.Error("pod should link to the flagged ConfigMap it mounts")
+	}
+}
+
+func TestNamedSAImpersonation(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces":             {obj("", "ci", nil)},
+		"user.openshift.io|users": {obj("", "mallory", nil)},
+		"rbac.authorization.k8s.io|clusterroles": {
+			obj("", "imp-sa", Object{"rules": []any{
+				map[string]any{"apiGroups": []any{""}, "resources": []any{"serviceaccounts"},
+					"resourceNames": []any{"builder"}, "verbs": []any{"impersonate"}}}}),
+		},
+		"rbac.authorization.k8s.io|rolebindings": {
+			obj("ci", "rb", Object{"metadata": map[string]any{"name": "rb", "namespace": "ci"},
+				"roleRef":  map[string]any{"kind": "ClusterRole", "name": "imp-sa"},
+				"subjects": []any{map[string]any{"kind": "User", "name": "mallory"}}}),
+		},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	have := map[string]bool{}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+	if !have[edgeKey(graph.UserID("mallory"), graph.ServiceAccountID("ci", "builder"), graph.EdgeCanImpersonate)] {
+		t.Error("mallory should be able to impersonate the named SA ci/builder")
+	}
+}
+
+func TestImageTriggerAnnotation(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces":                     {obj("", "ci", nil)},
+		"image.openshift.io|imagestreams": {obj("ci", "app", nil)},
+		"apps|deployments": {
+			{"metadata": map[string]any{"name": "web", "namespace": "ci",
+				"annotations": map[string]any{"image.openshift.io/triggers": `[{"from":{"kind":"ImageStreamTag","name":"app:latest"}}]`}},
+				"spec": map[string]any{"template": map[string]any{"spec": map[string]any{
+					"containers": []any{map[string]any{"name": "c", "image": "placeholder"}}}}}},
+		},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	have := map[string]bool{}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+	if !have[edgeKey(graph.ImageStreamID("ci", "app"), graph.WorkloadID("ci", "Deployment", "web"), graph.EdgePulledBy)] {
+		t.Error("deployment tracking the imagestream via trigger annotation should be PulledBy")
+	}
+}
