@@ -27,7 +27,9 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"syscall"
@@ -36,6 +38,7 @@ import (
 
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
@@ -45,6 +48,7 @@ import (
 	"github.com/mmnoureldin/OpenShiftHound/internal/analyzer"
 	"github.com/mmnoureldin/OpenShiftHound/internal/auth"
 	"github.com/mmnoureldin/OpenShiftHound/internal/collector"
+	"github.com/mmnoureldin/OpenShiftHound/internal/graph"
 	"github.com/mmnoureldin/OpenShiftHound/internal/identity"
 )
 
@@ -314,13 +318,35 @@ func runCollect(ctx context.Context, args []string) error {
 	// are ALWAYS collected regardless, because RBAC/SCC resolution needs them to
 	// reason about even a single project. --namespace is accepted both as a
 	// comma-separated list and repeated; -n is a short alias for the same slice.
-	var namespaces multiFlag
-	fs.Var(&namespaces, "namespace", "project(s) to scope namespaced resources to; repeatable or comma-separated (cluster-scoped objects are always collected)")
+	var namespaces, excludeNS multiFlag
+	fs.Var(&namespaces, "namespace", "project(s) to scope namespaced resources to; repeatable or comma-separated, globs allowed (cluster-scoped objects are always collected)")
 	fs.Var(&namespaces, "n", "alias for --namespace")
+	fs.Var(&excludeNS, "exclude-namespace", "project(s) to skip; repeatable or comma-separated, globs allowed (e.g. 'openshift-*,kube-*')")
+	nsSelector := fs.String("namespace-selector", "", "collect only projects whose labels match this selector (e.g. 'env=prod,tier!=system')")
+	nsRegex := fs.String("namespace-regex", "", "collect only projects whose name matches this regular expression")
+	namespacedOnly := fs.Bool("namespaced-only", false, "skip cluster-scoped objects entirely (warning: weakens RBAC/SCC resolution)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	scopeNS := namespaces.values()
+	// Validate the selector/regex early so a typo fails before connecting.
+	var nsLabelSel labels.Selector
+	if *nsSelector != "" {
+		sel, err := labels.Parse(*nsSelector)
+		if err != nil {
+			return fmt.Errorf("invalid --namespace-selector %q: %w", *nsSelector, err)
+		}
+		nsLabelSel = sel
+	}
+	var nsNameRE *regexp.Regexp
+	if *nsRegex != "" {
+		re, err := regexp.Compile(*nsRegex)
+		if err != nil {
+			return fmt.Errorf("invalid --namespace-regex %q: %w", *nsRegex, err)
+		}
+		nsNameRE = re
+	}
+	// A project scope is in force if any namespace filter was given.
+	scoped := len(namespaces.values()) > 0 || len(excludeNS.values()) > 0 || nsLabelSel != nil || nsNameRE != nil
 
 	// --list-targets needs no cluster connection.
 	if *listTargets {
@@ -388,16 +414,42 @@ func runCollect(ctx context.Context, args []string) error {
 		return visible
 	}
 
+	// Resolve the explicit project scope, if any namespace filter was given.
+	// This only limits which projects' NAMESPACED objects we read; cluster-scoped
+	// objects are always collected below.
+	var scopeNS []string
+	if scoped {
+		scopeNS = resolveScopeNamespaces(ctx, cl.dyn, log, namespaces.values(), excludeNS.values(), nsLabelSel, nsNameRE)
+		log.Info("scoped collection", "projects", strings.Join(scopeNS, ","),
+			"note", "cluster-scoped objects still collected in full")
+		warnings = append(warnings, "scoped to projects: "+strings.Join(scopeNS, ", ")+
+			" (namespaced resources only; cluster-scoped objects collected in full)")
+		if len(scopeNS) == 0 {
+			log.Warn("no projects matched the namespace scope; no namespaced resources will be collected")
+		}
+	}
+	if *namespacedOnly {
+		warnings = append(warnings, "--namespaced-only: cluster-scoped objects skipped; RBAC/SCC resolution is partial")
+		log.Warn("--namespaced-only set: cluster-scoped objects (ClusterRoles, bindings, SCCs, nodes, ...) skipped; attack paths through them will be missed")
+	}
+
 	var toCollect []collector.ResolvedTarget
 	for _, t := range resolved {
 		a := allowed[schema.GroupResource{Group: t.Group, Resource: t.Resource}]
 		switch {
+		case *namespacedOnly && !t.Namespaced:
+			missing = append(missing, collector.Missing{Group: t.Group, Resource: t.Resource, Reason: "skipped by --namespaced-only"})
 		case t.Group == "" && t.Resource == "secrets" && *skipSecrets:
 			missing = append(missing, collector.Missing{Group: t.Group, Resource: t.Resource, Reason: "skipped by --skip-secrets"})
-		case len(scopeNS) > 0 && t.Namespaced:
+		case scoped && t.Namespaced:
 			// EXPLICIT PROJECT SCOPE: list this namespaced resource only in the
-			// requested projects. We go per-namespace even when cluster-wide
-			// listing is allowed, so nothing outside the scope is read.
+			// matched projects. We go per-namespace even when cluster-wide
+			// listing is allowed, so nothing outside the scope is read. An empty
+			// scope means nothing matched the filters, so skip it on record.
+			if len(scopeNS) == 0 {
+				missing = append(missing, collector.Missing{Group: t.Group, Resource: t.Resource, Reason: "no projects matched the namespace scope"})
+				break
+			}
 			t.Namespaces = scopeNS
 			toCollect = append(toCollect, t)
 		case !a.Allowed && a.Error == "" && t.Namespaced && *nsFallback && len(visibleNamespaces()) > 0:
@@ -424,10 +476,6 @@ func runCollect(ctx context.Context, args []string) error {
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
-	}
-	if len(scopeNS) > 0 {
-		log.Info("scoped collection", "namespaces", strings.Join(scopeNS, ","), "note", "cluster-scoped objects still collected in full")
-		warnings = append(warnings, "scoped to namespaces: "+strings.Join(scopeNS, ", ")+" (namespaced resources only; cluster-scoped objects collected in full)")
 	}
 	log.Info("collecting", "resourceTypes", len(toCollect), "output", dir)
 
@@ -667,12 +715,20 @@ func runAnalyze(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("analyze", flag.ContinueOnError)
 	verbose := fs.Bool("verbose", false, "debug logging")
 	output := fs.String("output", "", "output file (default: <folder>/openshifthound-graph.json)")
+	// Analysis-time scoping: shrink the output graph from one full collection.
+	var focus multiFlag
+	fs.Var(&focus, "focus", "keep only the subgraph touching these project(s): their nodes, what those can reach up to Tier Zero, and direct predecessors; repeatable or comma-separated")
+	minSev := fs.String("min-severity", "", "drop edges below this severity: info|medium|high|critical")
+	tierZeroOnly := fs.Bool("tier-zero-only", false, "keep only nodes on an attack path that reaches Tier Zero")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: openshifthound analyze [flags] <collection-folder>")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
 		return err
+	}
+	if *minSev != "" && !graph.SeverityKnown(*minSev) {
+		return fmt.Errorf("invalid --min-severity %q: want info, medium, high or critical", *minSev)
 	}
 	if fs.NArg() != 1 {
 		fs.Usage()
@@ -701,6 +757,27 @@ func runAnalyze(ctx context.Context, args []string) error {
 	}
 
 	g := analyzer.Analyze(col, log)
+
+	// Apply analysis-time scoping in order: focus to a project subgraph first,
+	// then narrow to Tier Zero paths, then drop low-severity edges.
+	if scope := focus.values(); len(scope) > 0 {
+		seeds := g.FocusNamespaces(scope)
+		log.Info("focused", "namespaces", strings.Join(scope, ","), "seedNodes", seeds)
+		if seeds == 0 {
+			log.Warn("no nodes found in the focus namespaces; graph is empty (check the names and that they were collected)")
+		}
+	}
+	if *tierZeroOnly {
+		tz := g.TierZeroOnly()
+		log.Info("tier-zero-only", "tierZeroNodes", tz)
+		if tz == 0 {
+			log.Warn("no Tier Zero nodes in this graph; --tier-zero-only left it empty")
+		}
+	}
+	if *minSev != "" {
+		removed := g.MinSeverity(*minSev)
+		log.Info("min-severity filter", "threshold", *minSev, "edgesRemoved", removed)
+	}
 
 	out := *output
 	if out == "" {
@@ -804,4 +881,134 @@ func listVisibleNamespaces(ctx context.Context, dyn dynamic.Interface) ([]string
 		return names, src.name
 	}
 	return nil, "none (projects and namespaces both unreadable)"
+}
+
+// listNamespaceLabels returns the visible projects along with their labels,
+// which --namespace-selector needs. Like listVisibleNamespaces it prefers the
+// OpenShift projects API (visible to any authenticated user) and falls back to
+// namespaces. The second return value names the source, for the log.
+func listNamespaceLabels(ctx context.Context, dyn dynamic.Interface) (map[string]map[string]string, string) {
+	sources := []struct {
+		name string
+		gvr  schema.GroupVersionResource
+	}{
+		{"projects", schema.GroupVersionResource{Group: "project.openshift.io", Version: "v1", Resource: "projects"}},
+		{"namespaces", schema.GroupVersionResource{Group: "", Version: "v1", Resource: "namespaces"}},
+	}
+	for _, src := range sources {
+		list, err := dyn.Resource(src.gvr).List(ctx, metav1.ListOptions{})
+		if err != nil {
+			continue
+		}
+		out := make(map[string]map[string]string, len(list.Items))
+		for _, item := range list.Items {
+			out[item.GetName()] = item.GetLabels()
+		}
+		return out, src.name
+	}
+	return nil, "none (projects and namespaces both unreadable)"
+}
+
+// resolveScopeNamespaces turns the --namespace / --exclude-namespace /
+// --namespace-selector / --namespace-regex filters into the concrete list of
+// projects whose namespaced objects should be collected.
+//
+// Fast path: a plain --namespace list with no globs and no other filter is used
+// verbatim, so a scoped run needs no extra API call. Otherwise we fetch the
+// visible projects (with labels if a selector is set) and apply, in order:
+// include (literals/globs) -> label selector -> name regex -> exclude.
+func resolveScopeNamespaces(ctx context.Context, dyn dynamic.Interface, log *slog.Logger,
+	include, exclude []string, sel labels.Selector, re *regexp.Regexp) []string {
+
+	if len(include) > 0 && !hasGlob(include) && len(exclude) == 0 && sel == nil && re == nil {
+		return include
+	}
+
+	nsLabels, src := listNamespaceLabels(ctx, dyn)
+	log.Info("resolving namespace scope", "projectsVisible", len(nsLabels), "source", src)
+
+	names := make([]string, 0, len(nsLabels))
+	for n := range nsLabels {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+
+	base := names
+	if len(include) > 0 {
+		base = matchAny(base, include) // literals and globs against the visible set
+	}
+	if sel != nil {
+		kept := base[:0]
+		for _, n := range base {
+			if sel.Matches(labels.Set(nsLabels[n])) {
+				kept = append(kept, n)
+			}
+		}
+		base = kept
+	}
+	if re != nil {
+		kept := make([]string, 0, len(base))
+		for _, n := range base {
+			if re.MatchString(n) {
+				kept = append(kept, n)
+			}
+		}
+		base = kept
+	}
+	if len(exclude) > 0 {
+		base = removeAny(base, exclude)
+	}
+	return base
+}
+
+// hasGlob reports whether any pattern contains a shell wildcard.
+func hasGlob(patterns []string) bool {
+	for _, p := range patterns {
+		if strings.ContainsAny(p, "*?[") {
+			return true
+		}
+	}
+	return false
+}
+
+// globMatch matches a name against a pattern: an exact string, or a shell glob
+// (path.Match) when the pattern has wildcards. A malformed pattern never matches.
+func globMatch(pattern, name string) bool {
+	if strings.ContainsAny(pattern, "*?[") {
+		ok, err := path.Match(pattern, name)
+		return err == nil && ok
+	}
+	return pattern == name
+}
+
+// matchAny returns the names that match at least one pattern, order preserved.
+func matchAny(names, patterns []string) []string {
+	var out []string
+	for _, n := range names {
+		for _, p := range patterns {
+			if globMatch(p, n) {
+				out = append(out, n)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// removeAny returns the names that match none of the patterns.
+func removeAny(names, patterns []string) []string {
+	var out []string
+	for _, n := range names {
+		drop := false
+		for _, p := range patterns {
+			if globMatch(p, n) {
+				drop = true
+				break
+			}
+		}
+		if !drop {
+			out = append(out, n)
+		}
+	}
+	return out
 }

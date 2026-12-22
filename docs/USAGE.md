@@ -181,10 +181,34 @@ In `manifest.json` those resources show `"scope": "namespaces"` and `complete: f
 openshifthound collect --list-targets                      # valid names
 openshifthound collect --only clusterroles.rbac.authorization.k8s.io,clusterrolebindings.rbac.authorization.k8s.io
 openshifthound collect --exclude secrets,configmaps --zip  # leave out secret/configmap names, produce one zip
-openshifthound collect -n ci,prod                         # only the ci and prod projects (plus cluster-scoped objects)
 ```
 
 Filtered-out resources are listed in `manifest.json` under `missing`, so the analyzer knows they weren't collected.
+
+#### Scoping to projects
+
+These restrict which **projects'** namespaced objects are read. Cluster-scoped
+objects (ClusterRoles, ClusterRoleBindings, SCCs, nodes, users, OAuth, …) are
+**always** collected regardless, because RBAC/SCC resolution needs them even for
+a single project. The chosen scope is recorded in `manifest.json` under
+`warnings`.
+
+| Flag | Meaning |
+|---|---|
+| `--namespace LIST` / `-n LIST` | collect only these projects (repeatable or comma-separated; globs like `team-*` allowed) |
+| `--exclude-namespace LIST` | collect everything except these (globs allowed, e.g. `openshift-*,kube-*`) |
+| `--namespace-selector SEL` | collect only projects whose labels match, e.g. `env=prod,tier!=system` |
+| `--namespace-regex RE` | collect only projects whose name matches the regular expression |
+| `--namespaced-only` | skip cluster-scoped objects entirely — **weakens RBAC/SCC resolution**, so paths through ClusterRoles/SCCs are missed; use only for a quick tenant-only snapshot |
+
+```bash
+openshifthound collect -n ci,prod                          # only ci and prod (plus cluster-scoped objects)
+openshifthound collect --exclude-namespace 'openshift-*,kube-*'   # tenant projects only
+openshifthound collect --namespace-selector env=prod       # projects labelled env=prod
+openshifthound collect --namespace-regex '^team-'          # projects whose name starts with team-
+```
+
+Filters combine in order: include → selector → regex → exclude.
 
 ### Large clusters
 
@@ -193,7 +217,34 @@ Filtered-out resources are listed in `manifest.json` under `missing`, so the ana
 
 ---
 
-## 5. Output format
+## 5. `analyze`: build the graph
+
+```bash
+openshifthound analyze ./openshifthound-<host>-<time>   # writes openshifthound-graph.json
+```
+
+### Scoping the output graph
+
+One full collection can be sliced into focused views without re-collecting:
+
+| Flag | Meaning |
+|---|---|
+| `--focus LIST` | keep only the subgraph touching these project(s): their nodes, everything those nodes can reach up to (and including) the first Tier Zero node on each path, and the direct predecessors of the project's nodes. Repeatable or comma-separated |
+| `--min-severity LEVEL` | drop edges below `info`\|`medium`\|`high`\|`critical`; orphaned nodes are removed, Tier Zero nodes always kept |
+| `--tier-zero-only` | keep only nodes that sit on an attack path reaching a Tier Zero target |
+
+```bash
+openshifthound analyze ./dump --focus ci                 # the ci project's attack surface + its reach to Tier Zero
+openshifthound analyze ./dump --min-severity high        # only the dangerous edges
+openshifthound analyze ./dump --tier-zero-only           # only paths to the crown jewels
+openshifthound analyze ./dump --focus ci --min-severity high --output ci-high.json
+```
+
+Filters apply in order: focus → tier-zero-only → min-severity.
+
+---
+
+## 6. Output format
 
 ```
 openshifthound-api.cluster.example.com-20261209T105200Z/
@@ -235,7 +286,7 @@ jq -r '.items[] | select(.metadata.annotations["openshift.io/scc"]=="privileged"
 
 ---
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 | Message | Cause and fix |
 |---|---|
@@ -250,7 +301,7 @@ jq -r '.items[] | select(.metadata.annotations["openshift.io/scc"]=="privileged"
 
 ---
 
-## 7. Running inside the cluster
+## 8. Running inside the cluster
 
 The collector can run as a Job using the read-only service account from `deploy/rbac.yaml`. It then authenticates with the pod's own token, so you pass no credentials.
 
@@ -273,7 +324,7 @@ The pod keeps running for one hour after collecting so you have time to copy the
 
 ---
 
-## 8. Validating detections (test lab)
+## 9. Validating detections (test lab)
 
 `deploy/lab/` contains deliberately insecure manifests, one per relationship
 OpenShiftHound detects (privileged pods, an over-broad secret reader, a
