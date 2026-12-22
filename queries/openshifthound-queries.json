@@ -173,5 +173,15 @@
     "name": "OSH: Image-poisoning blast radius",
     "description": "From who can push to an image stream, through the workloads/pods that run it, to the identities they run as.",
     "query": "MATCH p=(s)-[:OSHCanPushImage]->(is:OSHImageStream)-[:OSHPulledBy]->(w)-[:OSHRunsAs]->(:OSHServiceAccount) RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH: Lateral reachability into a pod",
+    "description": "Pods/namespaces a NetworkPolicy allows to reach a target pod (ingress).",
+    "query": "MATCH p=(src)-[:OSHAllowsIngress]->(dst:OSHPod) RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH: Critical-severity edges",
+    "description": "Every edge the analyzer rates critical (direct takeover / node / cluster-admin).",
+    "query": "MATCH (a)-[r]->(b) WHERE r.severity = 'critical' RETURN a,r,b LIMIT 1000"
   }
 ]

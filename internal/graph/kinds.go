@@ -89,6 +89,9 @@ const (
 	EdgeRoutesTo = "OSHRoutesTo" // Route -> Service (external entry point)
 	EdgeTargets  = "OSHTargets"  // Service -> Pod (selector match)
 
+	// Network reachability
+	EdgeAllowsIngress = "OSHAllowsIngress" // source pod/namespace -> target pod it may reach (NetworkPolicy ingress)
+
 	// Admission controls
 	EdgeGoverns   = "OSHGoverns"   // AdmissionPolicy -> Namespace it applies to
 	EdgeMitigates = "OSHMitigates" // AdmissionPolicy/PSA -> Namespace, blocking a specific control (e.g. privileged)

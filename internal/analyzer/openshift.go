@@ -119,6 +119,38 @@ func (b *Builder) operators() {
 		b.g.AddEdge(subID, graph.ClusterRoleID("cluster-admin"), graph.EdgeCanEscalate,
 			map[string]any{"reason": "can install an OLM operator (operator SA is typically cluster-admin)"})
 	})
+
+	b.csvOperators()
+}
+
+// csvOperators reads installed ClusterServiceVersions and flags operators whose
+// clusterPermissions request cluster-admin-equivalent rights (*/*/*): the
+// operator and its service account are Tier Zero, and the SA effectively holds
+// cluster-admin.
+func (b *Builder) csvOperators() {
+	for _, o := range b.col.Get("operators.coreos.com", "clusterserviceversions") {
+		ns, nm := namespace(o), name(o)
+		id := graph.OperatorID(ns, nm)
+		b.g.AddNode(id, graph.KindOperator, nm, map[string]any{"namespace": ns, "csv": true})
+		b.contains(ns, id)
+		for _, cp := range slice(o, "spec", "install", "spec", "clusterPermissions") {
+			sa := str(cp, "serviceAccountName")
+			for _, rule := range slice(cp, "rules") {
+				if hasStar(strings_(rule, "verbs")) && hasStar(strings_(rule, "apiGroups")) && hasStar(strings_(rule, "resources")) {
+					b.g.MarkTierZero(id)
+					if sa != "" {
+						saID := graph.ServiceAccountID(ns, sa)
+						b.g.AddNode(saID, graph.KindServiceAccount, graph.SAUsername(ns, sa),
+							map[string]any{"namespace": ns, "saname": sa, "operator": true})
+						b.g.AddEdge(id, saID, graph.EdgeRunsAs, nil)
+						b.g.AddEdge(saID, graph.ClusterRoleID("cluster-admin"), graph.EdgeHasRole,
+							map[string]any{"reason": "operator clusterPermissions include */*/*"})
+						b.g.MarkTierZero(saID)
+					}
+				}
+			}
+		}
+	}
 }
 
 // machineConfigs: writing a MachineConfig makes the Machine Config Operator

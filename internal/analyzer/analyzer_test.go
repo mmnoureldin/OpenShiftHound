@@ -1130,3 +1130,101 @@ func TestImageTriggerAnnotation(t *testing.T) {
 		t.Error("deployment tracking the imagestream via trigger annotation should be PulledBy")
 	}
 }
+
+func TestNetworkReachability(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces": {
+			obj("", "web", nil),
+			{"metadata": map[string]any{"name": "client", "labels": map[string]any{"team": "blue"}}},
+		},
+		"|pods": {
+			{"metadata": map[string]any{"name": "frontend", "namespace": "web", "labels": map[string]any{"app": "frontend"}}, "spec": map[string]any{}},
+			{"metadata": map[string]any{"name": "backend", "namespace": "web", "labels": map[string]any{"app": "backend"}}, "spec": map[string]any{}},
+		},
+		"networking.k8s.io|networkpolicies": {
+			{"metadata": map[string]any{"name": "allow-fe", "namespace": "web"},
+				"spec": map[string]any{
+					"podSelector": map[string]any{"matchLabels": map[string]any{"app": "backend"}},
+					"policyTypes": []any{"Ingress"},
+					"ingress": []any{map[string]any{"from": []any{
+						map[string]any{"podSelector": map[string]any{"matchLabels": map[string]any{"app": "frontend"}}},
+						map[string]any{"namespaceSelector": map[string]any{"matchLabels": map[string]any{"team": "blue"}}},
+					}}},
+				}},
+		},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	have := map[string]bool{}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+	backend := graph.PodID("web", "backend")
+	if !have[edgeKey(graph.PodID("web", "frontend"), backend, graph.EdgeAllowsIngress)] {
+		t.Error("frontend should be allowed ingress to backend")
+	}
+	if !have[edgeKey(graph.NamespaceID("client"), backend, graph.EdgeAllowsIngress)] {
+		t.Error("client namespace (team=blue) should be allowed ingress to backend")
+	}
+}
+
+func TestOperatorCSVTierZero(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces": {obj("", "op", nil)},
+		"operators.coreos.com|clusterserviceversions": {
+			obj("op", "super.v1", Object{"spec": map[string]any{"install": map[string]any{"spec": map[string]any{
+				"clusterPermissions": []any{map[string]any{"serviceAccountName": "op-sa",
+					"rules": []any{map[string]any{"apiGroups": []any{"*"}, "resources": []any{"*"}, "verbs": []any{"*"}}}}}}}}}),
+		},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	props := map[string]map[string]any{}
+	have := map[string]bool{}
+	for _, n := range g.Nodes() {
+		props[n.ID] = n.Properties
+	}
+	for _, e := range g.Edges() {
+		have[edgeKey(e.Start, e.End, e.Kind)] = true
+	}
+	if props[graph.OperatorID("op", "super.v1")][graph.TierZeroProperty] != graph.TierZeroValue {
+		t.Error("wildcard operator CSV should be Tier Zero")
+	}
+	saID := graph.ServiceAccountID("op", "op-sa")
+	if props[saID][graph.TierZeroProperty] != graph.TierZeroValue {
+		t.Error("operator SA should be Tier Zero")
+	}
+	if !have[edgeKey(saID, graph.ClusterRoleID("cluster-admin"), graph.EdgeHasRole)] {
+		t.Error("operator SA should effectively hold cluster-admin")
+	}
+}
+
+func TestSeverityAnnotation(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces":             {obj("", "ci", nil)},
+		"user.openshift.io|users": {obj("", "u", nil)},
+		"rbac.authorization.k8s.io|clusterroles": {
+			obj("", "ca", Object{"rules": []any{map[string]any{"apiGroups": []any{"*"}, "resources": []any{"*"}, "verbs": []any{"*"}}}}),
+		},
+		"rbac.authorization.k8s.io|clusterrolebindings": {
+			obj("", "b", Object{"roleRef": map[string]any{"kind": "ClusterRole", "name": "ca"},
+				"subjects": []any{map[string]any{"kind": "User", "name": "u"}}}),
+		},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	for _, e := range g.Edges() {
+		if e.Kind == graph.EdgeHasRole && e.Properties["severity"] != "medium" {
+			t.Errorf("HasRole severity = %v, want medium", e.Properties["severity"])
+		}
+	}
+}

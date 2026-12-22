@@ -298,8 +298,14 @@ func (b *Builder) virtualGroups() {
 	b.g.AddNode(auth, graph.KindGroup, "system:authenticated", nil)
 	b.g.AddNode(allSA, graph.KindGroup, "system:serviceaccounts", nil)
 
+	// system:authenticated:oauth is every user who logged in via OAuth; the
+	// default self-provisioner binding targets it, so a binding to it reaches
+	// all such users.
+	oauth := graph.GroupID("system:authenticated:oauth")
+	b.g.AddNode(oauth, graph.KindGroup, "system:authenticated:oauth", nil)
 	for _, u := range b.inv.users {
 		b.g.AddEdge(graph.UserID(u), auth, graph.EdgeMemberOf, nil)
+		b.g.AddEdge(graph.UserID(u), oauth, graph.EdgeMemberOf, nil)
 	}
 	for _, s := range b.inv.sas {
 		sid := graph.ServiceAccountID(s.ns, s.name)

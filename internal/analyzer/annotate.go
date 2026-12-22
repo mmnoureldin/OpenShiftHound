@@ -33,6 +33,9 @@ func (b *Builder) annotate() {
 		if oc != "" {
 			e.Properties["oc"] = oc
 		}
+		if sev := severityOf(e.Kind); sev != "" {
+			e.Properties["severity"] = sev
+		}
 	}
 	for _, n := range b.g.Nodes() {
 		if oc := nodeHelp(n); oc != "" {
@@ -266,3 +269,28 @@ func firstNonEmpty(a string, b nsString) string {
 }
 
 func quote(s string) string { return "'" + s + "'" }
+
+// severityOf ranks an edge by how directly it leads to compromise, so analysts
+// can triage. critical = direct takeover / node or cluster-admin; high = strong
+// privesc or credential theft; medium = meaningful but conditional; info =
+// structure/context.
+func severityOf(kind string) string {
+	switch kind {
+	case graph.EdgeCanEscalate, graph.EdgeCanBind, graph.EdgeCanEscapeToNode,
+		graph.EdgeCanWriteNodeConfig, graph.EdgeCanInstallOperator, graph.EdgeCanImpersonate,
+		graph.EdgeCanMintCloudCred:
+		return "critical"
+	case graph.EdgeCanReadSecret, graph.EdgeCanGetToken, graph.EdgeCanCreatePods,
+		graph.EdgeCanExec, graph.EdgeCanManageWorkload, graph.EdgeCanUseSCC,
+		graph.EdgeCanTriggerBuild, graph.EdgeCanPushImage, graph.EdgeCanCreateServiceAccount,
+		graph.EdgeCanCreateProject:
+		return "high"
+	case graph.EdgeHasRole, graph.EdgeMountsSecret, graph.EdgeRunsAs, graph.EdgeHostsPod,
+		graph.EdgePulledBy, graph.EdgeRoutesTo, graph.EdgeTargets, graph.EdgeAllowsIngress:
+		return "medium"
+	case graph.EdgeMemberOf, graph.EdgeHasIdentity, graph.EdgeUsesProvider,
+		graph.EdgeContains, graph.EdgeScheduledOn, graph.EdgeGoverns, graph.EdgeMitigates:
+		return "info"
+	}
+	return ""
+}

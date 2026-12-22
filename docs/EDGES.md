@@ -5,6 +5,8 @@ entity panel (click an edge): `description` (what the relationship means) and
 `oc` (a command to find or verify it against the live cluster). This page is
 the full reference.
 
+Every edge also carries a `severity` property (critical/high/medium/info) for triage — see docs/ATTACK-MAPPING.md.
+
 Conventions in the commands:
 - `--as=<subject>` impersonates the subject (needs the impersonate right). For a
   service account the subject is `system:serviceaccount:<ns>:<name>`.
@@ -63,6 +65,7 @@ Conventions in the commands:
 |---|---|---|
 | `OSHRoutesTo` | Route → Service (external entry point) | `oc get route <r> -n <ns> -o yaml` |
 | `OSHTargets` | Service → pods it selects | `oc get endpoints <svc> -n <ns> -o wide` |
+| `OSHAllowsIngress` | source pod/namespace → pod a NetworkPolicy lets it reach | `oc get networkpolicy -n <ns> -o yaml` |
 | `OSHGoverns` | enforcing admission policy covers the namespace | `oc get ns <ns> -o jsonpath='{.metadata.labels}'` |
 | `OSHMitigates` | policy/PSA blocks a dangerous pod control | `oc get ns <ns> -o jsonpath='{.metadata.labels.pod-security\.kubernetes\.io/enforce}'` |
 

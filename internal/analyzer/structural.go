@@ -1,6 +1,10 @@
 package analyzer
 
-import "github.com/mmnoureldin/OpenShiftHound/internal/graph"
+import (
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+
+	"github.com/mmnoureldin/OpenShiftHound/internal/graph"
+)
 
 // structural builds the Phase 1 graph: one node per real object, plus the
 // relationships that don't depend on RBAC — namespace membership, which
@@ -95,7 +99,9 @@ func (b *Builder) sccNodes() {
 	for _, o := range b.col.Get("security.openshift.io", "securitycontextconstraints") {
 		// Capture the privilege-granting flags now; the SCC pass (Phase 3)
 		// reads them to decide which usages mean node escape.
+		priority, _, _ := unstructured.NestedInt64(o, "priority")
 		b.g.AddNode(graph.SCCID(name(o)), graph.KindSCC, name(o), map[string]any{
+			"priority":          priority, // higher wins at admission among usable SCCs
 			"allowprivileged":   boolField(o, "allowPrivilegedContainer"),
 			"allowhostnetwork":  boolField(o, "allowHostNetwork"),
 			"allowhostpid":      boolField(o, "allowHostPID"),

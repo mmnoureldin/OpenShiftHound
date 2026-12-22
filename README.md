@@ -27,6 +27,8 @@ OpenShiftHound reads an OpenShift cluster's identities, permissions and workload
 | [Usage](docs/USAGE.md) | Authentication options, `whoami`, `collect`, flags, output format, troubleshooting |
 | [Roadmap](docs/ROADMAP.md) | Current status and planned phases |
 | [Edges & `oc` verification](docs/EDGES.md) | Every edge/finding, what it means, and the `oc` command to verify it |
+| [ATT&CK mapping](docs/ATTACK-MAPPING.md) | Edges mapped to MITRE ATT&CK and severity |
+| [Contributing](CONTRIBUTING.md) | Layout, dev loop, how to add an edge |
 
 ## Quick start
 
@@ -43,6 +45,8 @@ oc login https://api.cluster.example.com:6443
 ```
 
 Then upload `openshifthound-graph.json` in BloodHound CE under **Administration -> File Ingest**.
+
+No binary on the cluster? Collect offline with just `oc` + `jq`: `./scripts/oc-dump.sh ./dump && ./bin/openshifthound analyze ./dump`.
 
 ## Code layout (start reading here)
 
