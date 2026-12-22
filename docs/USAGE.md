@@ -141,6 +141,7 @@ openshifthound collect
 | `--list-targets` | | Print the names `--only`/`--exclude` accept (no cluster needed) and exit |
 | `--zip` | off | Pack the output into `<folder>.zip` and remove the folder |
 | `--scan-configmaps` | off | Read ConfigMap data to detect hardcoded credentials. Only redacted findings (key, detector, masked preview) are written — never the values |
+| `--namespace LIST` / `-n LIST` | all | Scope **namespaced** resources to these project(s); repeatable or comma-separated. Cluster-scoped objects (ClusterRoles, bindings, SCCs, nodes, users, OAuth, …) are **always** collected, since RBAC/SCC resolution needs them even for one project |
 | `--namespace-fallback` | on | If a namespaced resource can't be listed cluster-wide, read it namespace by namespace (see below). `--namespace-fallback=false` turns it off |
 | `--verbose` | off | Debug logging |
 | plus all authentication flags from section 1 | | |
@@ -180,6 +181,7 @@ In `manifest.json` those resources show `"scope": "namespaces"` and `complete: f
 openshifthound collect --list-targets                      # valid names
 openshifthound collect --only clusterroles.rbac.authorization.k8s.io,clusterrolebindings.rbac.authorization.k8s.io
 openshifthound collect --exclude secrets,configmaps --zip  # leave out secret/configmap names, produce one zip
+openshifthound collect -n ci,prod                         # only the ci and prod projects (plus cluster-scoped objects)
 ```
 
 Filtered-out resources are listed in `manifest.json` under `missing`, so the analyzer knows they weren't collected.

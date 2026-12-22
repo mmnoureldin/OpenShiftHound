@@ -309,9 +309,18 @@ func runCollect(ctx context.Context, args []string) error {
 	scanCM := fs.Bool("scan-configmaps", false, "read ConfigMap data to detect hardcoded credentials (only redacted findings are written, never values)")
 	listTargets := fs.Bool("list-targets", false, "print the resource names --only/--exclude accept, then exit")
 	nsFallback := fs.Bool("namespace-fallback", true, "when a namespaced resource can't be listed cluster-wide, try each visible namespace")
+	// SCOPING: restrict namespaced resources to specific projects. Cluster-scoped
+	// objects (ClusterRoles, ClusterRoleBindings, SCCs, nodes, users, OAuth, ...)
+	// are ALWAYS collected regardless, because RBAC/SCC resolution needs them to
+	// reason about even a single project. --namespace is accepted both as a
+	// comma-separated list and repeated; -n is a short alias for the same slice.
+	var namespaces multiFlag
+	fs.Var(&namespaces, "namespace", "project(s) to scope namespaced resources to; repeatable or comma-separated (cluster-scoped objects are always collected)")
+	fs.Var(&namespaces, "n", "alias for --namespace")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	scopeNS := namespaces.values()
 
 	// --list-targets needs no cluster connection.
 	if *listTargets {
@@ -385,6 +394,12 @@ func runCollect(ctx context.Context, args []string) error {
 		switch {
 		case t.Group == "" && t.Resource == "secrets" && *skipSecrets:
 			missing = append(missing, collector.Missing{Group: t.Group, Resource: t.Resource, Reason: "skipped by --skip-secrets"})
+		case len(scopeNS) > 0 && t.Namespaced:
+			// EXPLICIT PROJECT SCOPE: list this namespaced resource only in the
+			// requested projects. We go per-namespace even when cluster-wide
+			// listing is allowed, so nothing outside the scope is read.
+			t.Namespaces = scopeNS
+			toCollect = append(toCollect, t)
 		case !a.Allowed && a.Error == "" && t.Namespaced && *nsFallback && len(visibleNamespaces()) > 0:
 			// LOW-PRIVILEGE FALLBACK: not allowed cluster-wide, but the user
 			// may still read it inside the projects they belong to.
@@ -409,6 +424,10 @@ func runCollect(ctx context.Context, args []string) error {
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
+	}
+	if len(scopeNS) > 0 {
+		log.Info("scoped collection", "namespaces", strings.Join(scopeNS, ","), "note", "cluster-scoped objects still collected in full")
+		warnings = append(warnings, "scoped to namespaces: "+strings.Join(scopeNS, ", ")+" (namespaced resources only; cluster-scoped objects collected in full)")
 	}
 	log.Info("collecting", "resourceTypes", len(toCollect), "output", dir)
 
@@ -724,6 +743,34 @@ func splitList(s string) []string {
 	for _, part := range strings.Split(s, ",") {
 		if p := strings.TrimSpace(part); p != "" {
 			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// multiFlag is a flag.Value that may be given more than once and also accepts a
+// comma-separated list each time (so `-n a,b -n c` yields a, b, c). It is how
+// --namespace collects several projects. Duplicates are removed by values().
+//
+// GO NOTE: implementing the two-method flag.Value interface (String + Set) lets
+// a custom type be used with fs.Var, unlike fs.String which takes one value.
+type multiFlag []string
+
+func (m *multiFlag) String() string { return strings.Join(*m, ",") }
+
+func (m *multiFlag) Set(v string) error {
+	*m = append(*m, splitList(v)...)
+	return nil
+}
+
+// values returns the accumulated entries with duplicates removed, order kept.
+func (m multiFlag) values() []string {
+	seen := make(map[string]bool, len(m))
+	var out []string
+	for _, v := range m {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
 		}
 	}
 	return out
