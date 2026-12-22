@@ -48,6 +48,12 @@ Then upload `openshifthound-graph.json` in BloodHound CE under **Administration 
 
 Every command prints its flags with `-h`, e.g. `./bin/openshifthound collect -h` or `./bin/openshifthound analyze -h`.
 
+Scan manifest files for hardcoded secrets without a cluster:
+
+```bash
+./bin/openshifthound scan ./k8s-manifests/        # a folder of YAML/JSON (redacted findings only)
+```
+
 No binary on the cluster? Collect offline with just `oc` + `jq`: `./scripts/oc-dump.sh ./dump && ./bin/openshifthound analyze ./dump`.
 
 ## Code layout (start reading here)

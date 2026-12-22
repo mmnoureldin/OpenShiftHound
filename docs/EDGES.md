@@ -24,6 +24,7 @@ Conventions in the commands:
 | `OSHContains` | namespace contains the object | `oc get -n <ns> all,sa,secrets,configmaps` |
 | `OSHRunsAs` | pod/workload runs as this service account | `oc get pod <p> -n <ns> -o jsonpath='{.spec.serviceAccountName}'` (workload: `oc get <kind> <w> -n <ns> -o jsonpath='{.spec.template.spec.serviceAccountName}'`) |
 | `OSHMountsSecret` | pod/workload mounts or references the secret (volume, projected, imagePullSecret, env/envFrom; `via` says how) | `oc get pod <p> -n <ns> -o jsonpath='{.spec.volumes}'` |
+| `OSHHasHardcodedSecret` | workload -> a credential hardcoded in its spec (env value or command/args) | `oc get <kind> <name> -n <ns> -o yaml | grep -nE 'value:|command:|args:'` |
 | `OSHScheduledOn` | pod runs on this node | `oc get pod <p> -n <ns> -o jsonpath='{.spec.nodeName}'` |
 | `OSHHostsPod` | node → pod it runs (node compromise = the pod's token) | `oc get pods -A --field-selector spec.nodeName=<node> -o wide` |
 

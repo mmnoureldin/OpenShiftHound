@@ -37,6 +37,7 @@ const (
 	KindService          = "OSHService"          // a Service fronting pods (what a Route points at)
 	KindAdmissionPolicy  = "OSHAdmissionPolicy"  // a Kyverno policy or ValidatingAdmissionPolicy (a control, not a target)
 	KindConfigMap        = "OSHConfigMap"        // a ConfigMap flagged for a hardcoded credential
+	KindHardcodedSecret  = "OSHHardcodedSecret"  // a credential found hardcoded in a workload spec (env/args)
 	KindWebhook          = "OSHWebhook"          // a validating/mutating admission webhook configuration
 	KindIdentityProvider = "OSHIdentityProvider" // a configured OAuth identity provider
 	KindWorkload         = "OSHWorkload"         // a workload controller (Deployment/DaemonSet/StatefulSet/Job/CronJob/DeploymentConfig)
@@ -52,13 +53,14 @@ const (
 // target's power", the name starts with "Can".
 const (
 	// Structural / membership
-	EdgeMemberOf     = "OSHMemberOf"     // User/SA -> Group, or Group -> Group
-	EdgeHasIdentity  = "OSHHasIdentity"  // User -> Identity
-	EdgeContains     = "OSHContains"     // Namespace -> Pod/SA/Secret/... (ownership/scope)
-	EdgeRunsAs       = "OSHRunsAs"       // Pod -> ServiceAccount (the identity it runs with)
-	EdgeMountsSecret = "OSHMountsSecret" // Pod -> Secret (mounted or referenced)
-	EdgeScheduledOn  = "OSHScheduledOn"  // Pod -> Node (where it runs)
-	EdgeHostsPod     = "OSHHostsPod"     // Node -> Pod (node compromise yields the pod's SA token)
+	EdgeMemberOf           = "OSHMemberOf"           // User/SA -> Group, or Group -> Group
+	EdgeHasIdentity        = "OSHHasIdentity"        // User -> Identity
+	EdgeContains           = "OSHContains"           // Namespace -> Pod/SA/Secret/... (ownership/scope)
+	EdgeRunsAs             = "OSHRunsAs"             // Pod -> ServiceAccount (the identity it runs with)
+	EdgeMountsSecret       = "OSHMountsSecret"       // Pod -> Secret (mounted or referenced)
+	EdgeHasHardcodedSecret = "OSHHasHardcodedSecret" // Pod/Workload -> a credential hardcoded in its spec
+	EdgeScheduledOn        = "OSHScheduledOn"        // Pod -> Node (where it runs)
+	EdgeHostsPod           = "OSHHostsPod"           // Node -> Pod (node compromise yields the pod's SA token)
 
 	// RBAC abuse (Phase 2)
 	EdgeHasRole           = "OSHHasRole"           // subject -> Role/ClusterRole it is bound to

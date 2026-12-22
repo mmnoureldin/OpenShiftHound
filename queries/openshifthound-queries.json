@@ -183,5 +183,10 @@
     "name": "OSH: Critical-severity edges",
     "description": "Every edge the analyzer rates critical (direct takeover / node / cluster-admin).",
     "query": "MATCH (a)-[r]->(b) WHERE r.severity = 'critical' RETURN a,r,b LIMIT 1000"
+  },
+  {
+    "name": "OSH: Hardcoded secrets in workloads",
+    "description": "Credentials written directly into a pod/workload spec (env value or command/args).",
+    "query": "MATCH p=(w)-[:OSHHasHardcodedSecret]->(s:OSHHardcodedSecret) RETURN p LIMIT 500"
   }
 ]

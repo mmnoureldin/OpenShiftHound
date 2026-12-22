@@ -78,6 +78,9 @@ func edgeHelp(e *graph.Edge, s, t *graph.Node) (desc, oc string) {
 	case graph.EdgeMountsSecret:
 		return "The pod mounts or references this secret.",
 			"oc get pod " + subj + nsOf(s).flag() + " -o jsonpath='{.spec.volumes}'"
+	case graph.EdgeHasHardcodedSecret:
+		return "A credential is hardcoded in this workload's spec (env or command/args), in clear text.",
+			"oc get pods,deploy,ds,sts,job,cronjob,dc " + subj + nsOf(s).flag() + " -o yaml 2>/dev/null | grep -nE 'value:|command:|args:'"
 	case graph.EdgeScheduledOn:
 		return "The pod is scheduled on this node.",
 			"oc get pod " + subj + nsOf(s).flag() + " -o jsonpath='{.spec.nodeName}{\"\\n\"}'"
@@ -283,7 +286,7 @@ func severityOf(kind string) string {
 	case graph.EdgeCanReadSecret, graph.EdgeCanGetToken, graph.EdgeCanCreatePods,
 		graph.EdgeCanExec, graph.EdgeCanManageWorkload, graph.EdgeCanUseSCC,
 		graph.EdgeCanTriggerBuild, graph.EdgeCanPushImage, graph.EdgeCanCreateServiceAccount,
-		graph.EdgeCanCreateProject:
+		graph.EdgeCanCreateProject, graph.EdgeHasHardcodedSecret:
 		return "high"
 	case graph.EdgeHasRole, graph.EdgeMountsSecret, graph.EdgeRunsAs, graph.EdgeHostsPod,
 		graph.EdgePulledBy, graph.EdgeRoutesTo, graph.EdgeTargets, graph.EdgeAllowsIngress:

@@ -9,40 +9,19 @@ package collector
 import (
 	"context"
 	"encoding/base64"
-	"math"
-	"regexp"
-	"strings"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+
+	"github.com/mmnoureldin/OpenShiftHound/internal/credscan"
 )
 
 // Finding is one redacted hit inside a ConfigMap. It carries no secret value.
-type Finding struct {
-	Key      string `json:"key"`      // the ConfigMap data key that matched
-	Detector string `json:"detector"` // which rule fired (e.g. "aws-access-key", "private-key")
-	Preview  string `json:"preview"`  // masked: first 2 chars + length, e.g. "AK… (40 chars)"
-}
-
-// keyNameHint matches data keys whose NAME suggests a credential.
-var keyNameHint = regexp.MustCompile(`(?i)(pass(word|wd)?|secret|token|api[-_]?key|access[-_]?key|private[-_]?key|credential|\bkey\b)`)
-
-// valueDetectors recognise credential-shaped VALUES. Order matters: the first
-// match wins, so specific patterns come before the generic entropy check.
-var valueDetectors = []struct {
-	name string
-	re   *regexp.Regexp
-}{
-	{"aws-access-key-id", regexp.MustCompile(`\b(AKIA|ASIA)[0-9A-Z]{16}\b`)},
-	{"private-key-block", regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----`)},
-	{"jwt", regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}`)},
-	{"github-token", regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{36}\b`)},
-	{"slack-token", regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}`)},
-	{"bearer-secret", regexp.MustCompile(`(?i)bearer\s+[A-Za-z0-9._-]{20,}`)},
-}
+// The detector logic is shared with the analyzer and the offline scanner.
+type Finding = credscan.Finding
 
 // scanConfigMapData inspects a ConfigMap's data and binaryData maps and returns
-// redacted findings. valueOf is called per (key, decoded-value).
+// redacted findings. No value ever appears in a finding.
 func scanConfigMapData(data map[string]string, binaryData map[string]string) []Finding {
 	var out []Finding
 	seen := map[string]bool{}
@@ -51,14 +30,12 @@ func scanConfigMapData(data map[string]string, binaryData map[string]string) []F
 			return
 		}
 		seen[key+"/"+detector] = true
-		out = append(out, Finding{Key: key, Detector: detector, Preview: mask(value)})
+		out = append(out, Finding{Key: key, Detector: detector, Preview: credscan.Mask(value)})
 	}
 
 	for key, val := range data {
-		if det := detectValue(val); det != "" {
+		if det := credscan.DetectKeyValue(key, val); det != "" {
 			add(key, det, val)
-		} else if keyNameHint.MatchString(key) && looksSecretish(val) {
-			add(key, "suspicious-key-name", val)
 		}
 	}
 	// binaryData values are base64 in the API; decode before scanning.
@@ -67,75 +44,11 @@ func scanConfigMapData(data map[string]string, binaryData map[string]string) []F
 		if dec, err := base64.StdEncoding.DecodeString(b64); err == nil {
 			val = string(dec)
 		}
-		if det := detectValue(val); det != "" {
+		if det := credscan.Detect(val); det != "" {
 			add(key, det, val)
 		}
 	}
 	return out
-}
-
-// detectValue returns the name of the first value-detector that matches, or "".
-func detectValue(v string) string {
-	for _, d := range valueDetectors {
-		if d.re.MatchString(v) {
-			return d.name
-		}
-	}
-	return ""
-}
-
-// looksSecretish is a conservative gate for the key-name heuristic: a single
-// token that is long and high-entropy (so "true", "info", a URL or a short
-// word under a key called "key" does not trigger a finding).
-func looksSecretish(v string) bool {
-	v = strings.TrimSpace(v)
-	if len(v) < 16 || strings.ContainsAny(v, " \n\t") {
-		return false
-	}
-	return shannonEntropy(v) >= 3.5
-}
-
-// shannonEntropy returns the per-character Shannon entropy (bits) of s.
-func shannonEntropy(s string) float64 {
-	if s == "" {
-		return 0
-	}
-	freq := map[rune]float64{}
-	for _, r := range s {
-		freq[r]++
-	}
-	n := float64(len(s))
-	var h float64
-	for _, c := range freq {
-		p := c / n
-		h -= p * math.Log2(p)
-	}
-	return h
-}
-
-// mask hides the value: at most the first two characters, then its length.
-func mask(v string) string {
-	v = strings.TrimSpace(v)
-	head := ""
-	for i, r := range v {
-		if i >= 2 {
-			break
-		}
-		head += string(r)
-	}
-	return head + "… (" + itoa(len(v)) + " chars)"
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var b []byte
-	for n > 0 {
-		b = append([]byte{byte('0' + n%10)}, b...)
-		n /= 10
-	}
-	return string(b)
 }
 
 // listConfigMapsScanned pages through ConfigMaps with the dynamic client (which

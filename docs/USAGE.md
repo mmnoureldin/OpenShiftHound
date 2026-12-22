@@ -242,9 +242,29 @@ openshifthound analyze ./dump --focus ci --min-severity high --output ci-high.js
 
 Filters apply in order: focus → tier-zero-only → min-severity.
 
+### Hardcoded secrets in workloads
+
+`analyze` also flags credentials written directly into a workload's spec — a literal `env` value, or a token in a container's `command`/`args` — not just secret *references*. Each hit becomes an `OSHHardcodedSecret` finding node linked to the workload by `OSHHasHardcodedSecret` (cloud/private keys are marked Tier Zero). Only a redacted finding is stored (field, detector, masked preview), never the value. This runs automatically; no flag needed.
+
 ---
 
-## 6. Output format
+## 6. `scan`: offline manifest secret scan (no cluster)
+
+Scan YAML or JSON manifest files — exported dumps, Helm output, `oc get -o yaml`, a repo of manifests — for hardcoded secrets, without connecting to a cluster:
+
+```bash
+openshifthound scan ./k8s-manifests/           # walk a folder (*.yaml, *.yml, *.json)
+openshifthound scan deploy.yaml configmap.yaml  # specific files
+openshifthound scan ./manifests --json          # machine-readable findings
+```
+
+It uses the same detectors as `--scan-configmaps` and the analyzer (AWS keys, PEM private keys, JWTs, GitHub/Slack tokens, bearer secrets, plus a key-name + high-entropy heuristic) and prints only **redacted** findings — file, object, field path, detector, and a masked preview — never the value. Multi-document YAML (`---` separated) is supported.
+
+This is a cluster-shaped scanner (it understands Kubernetes/OpenShift objects), not a general Git-repo secrets scanner; for scanning source history use a dedicated tool such as gitleaks or trufflehog.
+
+---
+
+## 7. Output format
 
 ```
 openshifthound-api.cluster.example.com-20261209T105200Z/
@@ -286,7 +306,7 @@ jq -r '.items[] | select(.metadata.annotations["openshift.io/scc"]=="privileged"
 
 ---
 
-## 7. Troubleshooting
+## 8. Troubleshooting
 
 | Message | Cause and fix |
 |---|---|
@@ -301,7 +321,7 @@ jq -r '.items[] | select(.metadata.annotations["openshift.io/scc"]=="privileged"
 
 ---
 
-## 8. Running inside the cluster
+## 9. Running inside the cluster
 
 The collector can run as a Job using the read-only service account from `deploy/rbac.yaml`. It then authenticates with the pod's own token, so you pass no credentials.
 
@@ -324,7 +344,7 @@ The pod keeps running for one hour after collecting so you have time to copy the
 
 ---
 
-## 9. Validating detections (test lab)
+## 10. Validating detections (test lab)
 
 `deploy/lab/` contains deliberately insecure manifests, one per relationship
 OpenShiftHound detects (privileged pods, an over-broad secret reader, a

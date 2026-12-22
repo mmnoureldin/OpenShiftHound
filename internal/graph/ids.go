@@ -46,7 +46,13 @@ func ServiceID(namespace, name string) string   { return "osh:service:" + nsName
 func WebhookID(name string) string              { return "osh:webhook:" + name }
 func IdentityProviderID(name string) string     { return "osh:idp:" + name }
 func ConfigMapID(namespace, name string) string { return "osh:configmap:" + nsName(namespace, name) }
-func AbsentProjectID(name string) string        { return "osh:absentproject:" + name }
+
+// HardcodedSecretID identifies a credential found hardcoded in a workload spec,
+// keyed by the holder's ID and the field (env var / arg index) it was found in.
+func HardcodedSecretID(holderID, field string) string {
+	return "osh:hardcoded:" + holderID + "#" + field
+}
+func AbsentProjectID(name string) string { return "osh:absentproject:" + name }
 
 // WorkloadID identifies a workload controller; kind is included because a
 // Deployment and a StatefulSet can share a name in the same namespace.

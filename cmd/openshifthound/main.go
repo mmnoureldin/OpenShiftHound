@@ -23,6 +23,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/url"
 	"os"
@@ -40,6 +41,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	k8syaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/metadata"
@@ -48,6 +50,7 @@ import (
 	"github.com/mmnoureldin/OpenShiftHound/internal/analyzer"
 	"github.com/mmnoureldin/OpenShiftHound/internal/auth"
 	"github.com/mmnoureldin/OpenShiftHound/internal/collector"
+	"github.com/mmnoureldin/OpenShiftHound/internal/credscan"
 	"github.com/mmnoureldin/OpenShiftHound/internal/graph"
 	"github.com/mmnoureldin/OpenShiftHound/internal/identity"
 )
@@ -86,6 +89,8 @@ func main() {
 		err = runCollect(ctx, os.Args[2:])
 	case "analyze", "analyse":
 		err = runAnalyze(ctx, os.Args[2:])
+	case "scan":
+		err = runScan(ctx, os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("openshifthound", version)
 	case "help", "-h", "--help":
@@ -121,6 +126,8 @@ Commands:
   whoami    Show the current identity and which resources it may list
   collect   Collect raw cluster data into an output folder
   analyze   Turn a collection folder into BloodHound OpenGraph JSON
+  scan      Scan manifest files/folders (YAML or JSON) for hardcoded secrets
+            offline, without a cluster
   version   Print the version
 
 Authentication (tried in this order):
@@ -1027,4 +1034,195 @@ func removeAny(names, patterns []string) []string {
 		}
 	}
 	return out
+}
+
+// ---------------------------------------------------------------------------
+// scan: offline hardcoded-secret scan of manifest files (no cluster)
+// ---------------------------------------------------------------------------
+
+// scanHit is one redacted finding from a manifest file.
+type scanHit struct {
+	File      string `json:"file"`
+	Kind      string `json:"kind,omitempty"`
+	Name      string `json:"name,omitempty"`
+	Namespace string `json:"namespace,omitempty"`
+	Path      string `json:"path"`     // JSON-ish path to the field, e.g. spec.containers[0].env[2].value
+	Detector  string `json:"detector"` // which rule fired
+	Preview   string `json:"preview"`  // masked, never the value
+}
+
+// runScan walks the given files/folders (YAML or JSON manifests) and reports
+// credential-shaped values, without ever touching a cluster. It is the offline
+// counterpart to --scan-configmaps and the analyzer's hardcoded-secret pass,
+// using the same detectors (internal/credscan). Only redacted findings are
+// printed — never the value.
+func runScan(_ context.Context, args []string) error {
+	fs := flag.NewFlagSet("scan", flag.ContinueOnError)
+	asJSON := fs.Bool("json", false, "print findings as JSON")
+	verbose := fs.Bool("verbose", false, "debug logging")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: openshifthound scan [flags] <path> [<path>...]")
+		fmt.Fprintln(os.Stderr, "Scan manifest files or folders (YAML/JSON) for hardcoded secrets, offline.\nFolders are walked for *.yaml, *.yml and *.json. Only redacted findings are\nprinted — never the value.\n\nFlags:")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() < 1 {
+		fs.Usage()
+		return errors.New("expected one or more files or folders to scan")
+	}
+	log := newLogger(*verbose)
+
+	var files []string
+	for _, p := range fs.Args() {
+		info, err := os.Stat(p)
+		if err != nil {
+			return err
+		}
+		if info.IsDir() {
+			err = filepath.WalkDir(p, func(path string, d os.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				if d.IsDir() {
+					return nil
+				}
+				switch strings.ToLower(filepath.Ext(path)) {
+				case ".yaml", ".yml", ".json":
+					files = append(files, path)
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+		} else {
+			files = append(files, p)
+		}
+	}
+
+	var hits []scanHit
+	for _, f := range files {
+		fh, err := scanManifestFile(f)
+		if err != nil {
+			log.Warn("skipped file", "file", f, "error", err.Error())
+			continue
+		}
+		hits = append(hits, fh...)
+	}
+
+	if *asJSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(hits)
+	}
+	if len(hits) == 0 {
+		fmt.Printf("Scanned %d file(s): no hardcoded secrets detected.\n", len(files))
+		return nil
+	}
+	tw := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "FILE\tOBJECT\tPATH\tDETECTOR\tPREVIEW")
+	for _, h := range hits {
+		obj := h.Kind
+		if h.Name != "" {
+			obj += "/" + h.Name
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", h.File, obj, h.Path, h.Detector, h.Preview)
+	}
+	tw.Flush()
+	fmt.Printf("\n%d finding(s) across %d file(s).\n", len(hits), len(files))
+	return nil
+}
+
+// scanManifestFile decodes a YAML or JSON file (possibly a multi-document YAML
+// stream) and scans every object for credential-shaped strings.
+func scanManifestFile(path string) ([]scanHit, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	var out []scanHit
+	dec := k8syaml.NewYAMLOrJSONDecoder(f, 4096)
+	for {
+		var obj map[string]any
+		if err := dec.Decode(&obj); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return out, err
+		}
+		if len(obj) == 0 {
+			continue
+		}
+		kind, _ := obj["kind"].(string)
+		meta, _ := obj["metadata"].(map[string]any)
+		name, _ := meta["name"].(string)
+		ns, _ := meta["namespace"].(string)
+
+		seen := map[string]bool{}
+		add := func(p, detector, value string) {
+			k := p + "\x00" + detector
+			if seen[k] {
+				return
+			}
+			seen[k] = true
+			out = append(out, scanHit{
+				File: path, Kind: kind, Name: name, Namespace: ns,
+				Path: p, Detector: detector, Preview: credscan.Mask(value),
+			})
+		}
+		walkManifest(obj, "", "", add)
+	}
+	return out, nil
+}
+
+// walkManifest recursively visits every string in a decoded manifest. key is
+// the field name nearest the value (used for the key-name heuristic); for a
+// {name, value} pair (a container env var) the sibling "name" is used as the
+// key so NAMED but un-patterned secrets are still caught.
+func walkManifest(node any, path, key string, add func(p, detector, value string)) {
+	switch v := node.(type) {
+	case map[string]any:
+		// Special case: an env var entry carries its own name.
+		envName, hasName := v["name"].(string)
+		envVal, hasVal := v["value"].(string)
+		if hasName && hasVal {
+			if det := credscan.DetectKeyValue(envName, envVal); det != "" {
+				add(join(path, "value"), det, envVal)
+			}
+		}
+		for k, child := range v {
+			walkManifest(child, join(path, k), k, add)
+		}
+	case []any:
+		for i, child := range v {
+			walkManifest(child, path+"["+itoa(i)+"]", key, add)
+		}
+	case string:
+		if det := credscan.DetectKeyValue(key, v); det != "" {
+			add(path, det, v)
+		}
+	}
+}
+
+func join(path, key string) string {
+	if path == "" {
+		return key
+	}
+	return path + "." + key
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var b []byte
+	for n > 0 {
+		b = append([]byte{byte('0' + n%10)}, b...)
+		n /= 10
+	}
+	return string(b)
 }

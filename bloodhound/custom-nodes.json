@@ -141,6 +141,13 @@
         "color": "#D35400"
       }
     },
+    "OSHHardcodedSecret": {
+      "icon": {
+        "type": "font-awesome",
+        "name": "key",
+        "color": "#C0392B"
+      }
+    },
     "OSHWebhook": {
       "icon": {
         "type": "font-awesome",

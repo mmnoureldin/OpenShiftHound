@@ -94,6 +94,8 @@ Status as of December 2026: the **collector** (Phase 0 included) is complete and
 ## Scoping and filtering (done)
 
 - [x] Collect: `--namespace`/`-n`, `--exclude-namespace`, `--namespace-selector`, `--namespace-regex`, `--namespaced-only` (cluster-scoped objects always collected; scope recorded in manifest)
+- [x] Hardcoded-secret detection in workload specs (env values, command/args) as OSHHasHardcodedSecret findings; shared detectors in internal/credscan
+- [x] Offline `scan` command: scan YAML/JSON manifest files/folders for hardcoded secrets without a cluster (redacted findings)
 - [x] Analyze: `--focus` (project subgraph + reach to Tier Zero), `--min-severity`, `--tier-zero-only`
 
 These need a real cluster or a running BloodHound instance, so they can't be completed from a development workspace alone. They are tracked here instead of blocking a phase.

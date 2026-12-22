@@ -1228,3 +1228,74 @@ func TestSeverityAnnotation(t *testing.T) {
 		}
 	}
 }
+
+// TestHardcodedSecrets checks that a credential written straight into a pod's
+// env value (and container args) becomes a finding node linked to the pod, and
+// that a cloud/private key finding is Tier Zero.
+func TestHardcodedSecrets(t *testing.T) {
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces": {obj("", "ci", nil)},
+		"|pods": {
+			{"metadata": map[string]any{"name": "app", "namespace": "ci"},
+				"spec": map[string]any{
+					"containers": []any{map[string]any{"name": "c",
+						"env": []any{
+							map[string]any{"name": "AWS_ACCESS_KEY_ID", "value": "AKIAIOSFODNN7EXAMPLE"},
+							map[string]any{"name": "HARMLESS", "value": "info"},
+						},
+						"args": []any{"--token=ghp_0123456789abcdef0123456789abcdef0123"},
+					}},
+				}},
+		},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+
+	pod := graph.PodID("ci", "app")
+	edges := map[string]bool{}
+	for _, e := range g.Edges() {
+		if e.Kind == graph.EdgeHasHardcodedSecret && e.Start == pod {
+			edges[e.End] = true
+		}
+	}
+	if len(edges) < 2 {
+		t.Fatalf("expected >=2 hardcoded-secret edges from the pod, got %d", len(edges))
+	}
+
+	var sawAWSTierZero, sawGitHub bool
+	for _, n := range g.Nodes() {
+		if !hasKind(n, graph.KindHardcodedSecret) {
+			continue
+		}
+		det, _ := n.Properties["detector"].(string)
+		switch det {
+		case "aws-access-key-id":
+			if n.Properties[graph.TierZeroProperty] == graph.TierZeroValue {
+				sawAWSTierZero = true
+			}
+			// The preview must never be the raw value.
+			if p, _ := n.Properties["preview"].(string); strings.Contains(p, "AKIAIOSFODNN7EXAMPLE") {
+				t.Error("preview leaked the raw value")
+			}
+		case "github-token":
+			sawGitHub = true
+		}
+	}
+	if !sawAWSTierZero {
+		t.Error("AWS key hardcoded in env should be a Tier Zero finding")
+	}
+	if !sawGitHub {
+		t.Error("github token in args should be detected")
+	}
+	// The harmless value must not have produced a finding.
+	for _, n := range g.Nodes() {
+		if hasKind(n, graph.KindHardcodedSecret) {
+			if f, _ := n.Properties["field"].(string); strings.Contains(f, "HARMLESS") {
+				t.Error("harmless env value should not be flagged")
+			}
+		}
+	}
+}
