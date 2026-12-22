@@ -215,6 +215,38 @@ Filters combine in order: include → selector → regex → exclude.
 - If paging through one resource type takes longer than the server keeps its snapshot (a few minutes), the collector restarts that resource automatically, up to 3 attempts. If it still fails, raise `--page-size` (e.g. `2000`).
 - `--workers` above about 8 rarely helps; the API server's own rate limits become the bottleneck.
 
+### Offline collection
+
+When you can't (or don't want to) run the binary against the cluster — e.g. you only have `oc` on a jump host — collect with the `oc` CLI instead and `analyze` the result. Both scripts write the same folder layout the binary produces.
+
+```bash
+# Linux/macOS (needs oc + jq)
+oc login https://api.cluster.example.com:6443
+./scripts/oc-dump.sh ./openshifthound-dump
+openshifthound analyze ./openshifthound-dump
+```
+
+```powershell
+# Windows (needs oc on PATH; no jq — JSON is handled natively; PowerShell 7+)
+oc login https://api.cluster.example.com:6443
+pwsh .\scripts\oc-dump.ps1 -OutDir .\openshifthound-dump
+.\openshifthound.exe analyze .\openshifthound-dump
+```
+
+The offline path yields the **same graph** as `collect`, with two exceptions: it does **not** run the opt-in ConfigMap credential scan (`--scan-configmaps`), and it does not support the scoping flags. Secrets and ConfigMaps are written as metadata only — no values leave the cluster — exactly like the binary's default. The hardcoded env/args findings still appear, because workload specs are dumped in full.
+
+#### Supportive `oc` commands
+
+| Need | Command |
+|---|---|
+| Log in (interactive/browser token) | `oc login https://api.<cluster>:6443` |
+| Log in with a token | `oc login --token=sha256~... --server=https://api.<cluster>:6443` |
+| Confirm who you are | `oc whoami` / `oc whoami --show-server` |
+| Print your current token (to pass as `--token`) | `oc whoami -t` |
+| Mint a token for a read-only service account | `oc create token <sa> -n <ns> --duration=8h` |
+| Check a specific permission | `oc auth can-i list secrets -A` |
+| Export manifests to scan for hardcoded secrets | `oc get deploy,ds,sts,cronjob,job,pods,cm -A -o yaml > manifests.yaml` |
+
 ---
 
 ## 5. `analyze`: build the graph

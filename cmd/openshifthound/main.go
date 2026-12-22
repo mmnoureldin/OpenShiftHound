@@ -130,6 +130,20 @@ Commands:
             offline, without a cluster
   version   Print the version
 
+Typical flow:
+  oc login https://api.<cluster>:6443
+  openshifthound check            # is the cluster reachable and listable?
+  openshifthound collect          # read the cluster into a folder
+  openshifthound analyze <folder> # -> openshifthound-graph.json for BloodHound
+
+Offline (no binary on the cluster): gather with the oc CLI, then analyze:
+  ./scripts/oc-dump.sh ./dump         (Linux/macOS; needs oc + jq)
+  pwsh ./scripts/oc-dump.ps1 ./dump   (Windows; needs oc)
+  openshifthound analyze ./dump
+
+Note: 'collect'/'oc-dump' + 'analyze' build the attack graph; 'scan' is a
+separate, offline check for hardcoded secrets in manifest files.
+
 Authentication (tried in this order):
   1. --server + --token (or the OPENSHIFTHOUND_TOKEN environment variable)
   2. In-cluster service account (when running inside a pod)

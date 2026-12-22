@@ -54,7 +54,23 @@ Scan manifest files for hardcoded secrets without a cluster:
 ./bin/openshifthound scan ./k8s-manifests/        # a folder of YAML/JSON (redacted findings only)
 ```
 
-No binary on the cluster? Collect offline with just `oc` + `jq`: `./scripts/oc-dump.sh ./dump && ./bin/openshifthound analyze ./dump`.
+### Two ways to collect
+
+`analyze` and `scan` are separate jobs: `collect`/`oc-dump` → `analyze` builds the **attack graph**; `scan` only looks for **hardcoded secrets** in manifest files. For the graph you can gather the data two ways — both feed the same `analyze`:
+
+```bash
+# A. the binary talks to the API directly (most complete)
+oc login https://api.cluster.example.com:6443
+./bin/openshifthound collect
+
+# B. offline, using only the oc CLI (no binary on the cluster)
+oc login https://api.cluster.example.com:6443
+./scripts/oc-dump.sh ./dump          # Linux/macOS (needs oc + jq)
+pwsh ./scripts/oc-dump.ps1 -OutDir ./dump   # Windows (needs oc; no jq)
+./bin/openshifthound analyze ./dump
+```
+
+The offline path produces the same graph, minus the opt-in ConfigMap credential scan and the scoping flags — see [docs/USAGE.md](docs/USAGE.md#offline-collection).
 
 ## Code layout (start reading here)
 
