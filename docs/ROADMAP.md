@@ -85,7 +85,16 @@ Status as of December 2026: the **collector** (Phase 0 included) is complete and
 - [x] Insecure (no-TLS) route flag; BuildConfig edit (update/patch) as a build path; automount-token signal
 - [ ] Posture-only, out of scope for the graph: image signature enforcement, build-log secret leakage, runtime detection (Falco/RHACS), CIS/kube-bench
 
+## Later-phase analysis (done)
 
+- [x] NetworkPolicy ingress reachability (AllowsIngress; matchLabels, pod + namespace selectors; ipBlock/egress/matchExpressions recorded as properties)
+- [x] Operator CSV clusterPermissions -> operator SA Tier Zero; SCC priority property; self-provisioner (system:authenticated:oauth) group; per-edge severity
+- [x] Offline collection via `scripts/oc-dump.sh` (oc + jq); CONTRIBUTING and ATT&CK-mapping docs
+
+## Scoping and filtering (done)
+
+- [x] Collect: `--namespace`/`-n`, `--exclude-namespace`, `--namespace-selector`, `--namespace-regex`, `--namespaced-only` (cluster-scoped objects always collected; scope recorded in manifest)
+- [x] Analyze: `--focus` (project subgraph + reach to Tier Zero), `--min-severity`, `--tier-zero-only`
 
 These need a real cluster or a running BloodHound instance, so they can't be completed from a development workspace alone. They are tracked here instead of blocking a phase.
 
