@@ -188,5 +188,10 @@
     "name": "OSH: Hardcoded secrets in workloads",
     "description": "Credentials written directly into a pod/workload spec (env value or command/args).",
     "query": "MATCH p=(w)-[:OSHHasHardcodedSecret]->(s:OSHHardcodedSecret) RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH: Dormant secrets in past revisions",
+    "description": "Credentials still recoverable from an old workload revision (oc rollout undo) though removed from the live spec.",
+    "query": "MATCH p=(w)-[:OSHHasHardcodedSecret]->(s:OSHHardcodedSecret) WHERE s.historical = true RETURN p LIMIT 500"
   }
 ]

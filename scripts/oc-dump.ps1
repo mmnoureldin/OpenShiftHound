@@ -24,7 +24,10 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$OutDir = "openshifthound-dump"
+    [string]$OutDir = "openshifthound-dump",
+    # Also dump retained revisions (ReplicaSets, ReplicationControllers,
+    # ControllerRevisions) so analyze can find secrets in past workload revisions.
+    [switch]$IncludeHistory
 )
 
 $ErrorActionPreference = "Stop"
@@ -85,6 +88,14 @@ $targets = @(
     @('config.openshift.io','infrastructures',0),
     @('config.openshift.io','clusterversions',0)
 )
+
+if ($IncludeHistory) {
+    $targets += @(
+        @('apps','replicasets',0),
+        @('','replicationcontrollers',0),
+        @('apps','controllerrevisions',0)
+    )
+}
 
 # Remove a property from a PSCustomObject if present.
 function Remove-Prop($obj, $name) {

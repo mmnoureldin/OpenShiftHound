@@ -18,7 +18,17 @@
 #   openshifthound analyze ./openshifthound-dump
 set -euo pipefail
 
-OUT="${1:-openshifthound-dump}"
+# Args: [output-dir] [--history]. --history also dumps retained revisions
+# (ReplicaSets, ReplicationControllers, ControllerRevisions) so analyze can find
+# secrets in past workload revisions.
+OUT="openshifthound-dump"
+HIST=0
+for a in "$@"; do
+  case "$a" in
+    --history) HIST=1 ;;
+    *) OUT="$a" ;;
+  esac
+done
 mkdir -p "$OUT/resources"
 command -v oc >/dev/null || { echo "oc not found" >&2; exit 1; }
 command -v jq >/dev/null || { echo "jq not found" >&2; exit 1; }
@@ -74,6 +84,13 @@ config.openshift.io	infrastructures	0
 config.openshift.io	clusterversions	0
 EOF
 )
+
+if [ "$HIST" = "1" ]; then
+  TARGETS="$TARGETS
+apps	replicasets	0
+	replicationcontrollers	0
+apps	controllerrevisions	0"
+fi
 
 results="[]"
 while IFS=$'\t' read -r group resource meta; do

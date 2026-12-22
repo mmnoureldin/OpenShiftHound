@@ -1299,3 +1299,63 @@ func TestHardcodedSecrets(t *testing.T) {
 		}
 	}
 }
+
+// TestHistoricalSecrets checks that a credential present in an old ReplicaSet
+// (a past Deployment revision) is reported as a historical finding attributed
+// to the owning Deployment.
+func TestHistoricalSecrets(t *testing.T) {
+	rs := Object{
+		"metadata": map[string]any{
+			"name": "web-5f7", "namespace": "ci",
+			"annotations":     map[string]any{"deployment.kubernetes.io/revision": "3"},
+			"ownerReferences": []any{map[string]any{"kind": "Deployment", "name": "web"}},
+		},
+		"spec": map[string]any{"template": map[string]any{"spec": map[string]any{
+			"containers": []any{map[string]any{"name": "c",
+				"env": []any{map[string]any{"name": "AWS_ACCESS_KEY_ID", "value": "AKIAIOSFODNN7EXAMPLE"}}}},
+		}}},
+	}
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces":      {obj("", "ci", nil)},
+		"apps|replicasets": {rs},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+
+	dep := graph.WorkloadID("ci", "Deployment", "web")
+	var found bool
+	for _, e := range g.Edges() {
+		if e.Kind != graph.EdgeHasHardcodedSecret || e.Start != dep {
+			continue
+		}
+		n := nodeByID(g, e.End)
+		if n == nil {
+			continue
+		}
+		if n.Properties["historical"] == true && n.Properties["detector"] == "aws-access-key-id" {
+			found = true
+			if n.Properties["revision"] != "3" {
+				t.Errorf("revision = %v, want 3", n.Properties["revision"])
+			}
+			if n.Properties[graph.TierZeroProperty] != graph.TierZeroValue {
+				t.Error("historical AWS key should be Tier Zero")
+			}
+		}
+	}
+	if !found {
+		t.Error("expected a historical hardcoded-secret finding on the owning Deployment")
+	}
+}
+
+// nodeByID returns the node with the given ID, or nil.
+func nodeByID(g *graph.Graph, id string) *graph.Node {
+	for _, n := range g.Nodes() {
+		if n.ID == id {
+			return n
+		}
+	}
+	return nil
+}

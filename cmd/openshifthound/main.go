@@ -337,6 +337,7 @@ func runCollect(ctx context.Context, args []string) error {
 	exclude := fs.String("exclude", "", "comma-separated resources to skip")
 	zipOut := fs.Bool("zip", false, "pack the output folder into <folder>.zip and remove the folder")
 	scanCM := fs.Bool("scan-configmaps", false, "read ConfigMap data to detect hardcoded credentials (only redacted findings are written, never values)")
+	includeHistory := fs.Bool("include-history", false, "also collect retained revisions (ReplicaSets, ReplicationControllers, ControllerRevisions) so analyze can find secrets in past workload revisions")
 	listTargets := fs.Bool("list-targets", false, "print the resource names --only/--exclude accept, then exit")
 	nsFallback := fs.Bool("namespace-fallback", true, "when a namespaced resource can't be listed cluster-wide, try each visible namespace")
 	// SCOPING: restrict namespaced resources to specific projects. Cluster-scoped
@@ -389,8 +390,14 @@ func runCollect(ctx context.Context, args []string) error {
 		return tw.Flush()
 	}
 
+	// Base target set: the defaults, plus retained revisions when the user asks
+	// for history. --only/--exclude still apply to the combined set.
+	base := collector.DefaultTargets
+	if *includeHistory {
+		base = append(append([]collector.Target{}, base...), collector.HistoryTargets...)
+	}
 	// Apply --only/--exclude before connecting, so typos fail fast.
-	targets, dropped, err := collector.FilterTargets(collector.DefaultTargets, splitList(*only), splitList(*exclude))
+	targets, dropped, err := collector.FilterTargets(base, splitList(*only), splitList(*exclude))
 	if err != nil {
 		return err
 	}

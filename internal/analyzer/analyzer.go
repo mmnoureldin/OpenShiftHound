@@ -34,21 +34,22 @@ func Analyze(col *Collection, log *slog.Logger) *graph.Graph {
 	}
 	b := &Builder{col: col, g: graph.New(), log: log, inv: buildInventory(col)}
 
-	b.structural()       // Phase 1
-	b.rbac()             // Phase 2
-	b.scc()              // Phase 3
-	b.openshift()        // Phase 4
-	b.exposure()         // Routes -> Services -> Pods (external reachability)
-	b.admission()        // Kyverno / ValidatingAdmissionPolicy coverage
-	b.extras()           // ConfigMap findings, webhook and identity-provider inventory
-	b.tekton()           // OpenShift Pipelines SCC path
-	b.workloads()        // workload controllers -> their service accounts
-	b.imagePull()        // ImageStream -> workloads/pods that run it (poisoning blast radius)
-	b.network()          // NetworkPolicy isolation posture
-	b.hardcodedSecrets() // credentials embedded in workload env/args
-	b.dangling()         // dangling RBAC/SCC references to absent SAs/projects
-	b.tierZero()         // Phase 4
-	b.annotate()         // attach oc verification commands to every edge/finding
+	b.structural()        // Phase 1
+	b.rbac()              // Phase 2
+	b.scc()               // Phase 3
+	b.openshift()         // Phase 4
+	b.exposure()          // Routes -> Services -> Pods (external reachability)
+	b.admission()         // Kyverno / ValidatingAdmissionPolicy coverage
+	b.extras()            // ConfigMap findings, webhook and identity-provider inventory
+	b.tekton()            // OpenShift Pipelines SCC path
+	b.workloads()         // workload controllers -> their service accounts
+	b.imagePull()         // ImageStream -> workloads/pods that run it (poisoning blast radius)
+	b.network()           // NetworkPolicy isolation posture
+	b.hardcodedSecrets()  // credentials embedded in workload env/args
+	b.historicalSecrets() // same, in retained revisions (ReplicaSets, etc.)
+	b.dangling()          // dangling RBAC/SCC references to absent SAs/projects
+	b.tierZero()          // Phase 4
+	b.annotate()          // attach oc verification commands to every edge/finding
 
 	return b.g
 }

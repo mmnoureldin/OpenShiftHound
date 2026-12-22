@@ -120,6 +120,17 @@ var DefaultTargets = []Target{
 	{Group: "config.openshift.io", Resource: "clusterversions", Why: "OpenShift version"},
 }
 
+// HistoryTargets are retained revisions of workloads. They are collected only
+// when the user asks (collect --include-history), because a cluster can hold
+// many of them and they are only needed for historical analysis — chiefly
+// finding a credential that was removed from the live spec but is still
+// recoverable via `oc rollout undo`.
+var HistoryTargets = []Target{
+	{Group: "apps", Resource: "replicasets", Why: "past Deployment revisions (rollback can reintroduce a removed hardcoded secret)"},
+	{Group: "", Resource: "replicationcontrollers", Why: "past DeploymentConfig revisions"},
+	{Group: "apps", Resource: "controllerrevisions", Why: "past StatefulSet/DaemonSet revisions"},
+}
+
 // SecretTypes are the Secret "type" values we tag when collecting Secret
 // metadata. The metadata API returns no type field, so the collector asks the
 // server once per type using a field selector (type=<value>) and labels the

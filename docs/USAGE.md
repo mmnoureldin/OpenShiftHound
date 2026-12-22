@@ -141,6 +141,7 @@ openshifthound collect
 | `--list-targets` | | Print the names `--only`/`--exclude` accept (no cluster needed) and exit |
 | `--zip` | off | Pack the output into `<folder>.zip` and remove the folder |
 | `--scan-configmaps` | off | Read ConfigMap data to detect hardcoded credentials. Only redacted findings (key, detector, masked preview) are written — never the values |
+| `--include-history` | off | Also collect retained revisions (ReplicaSets, ReplicationControllers, ControllerRevisions) so `analyze` can find secrets in *past* workload revisions |
 | `--namespace LIST` / `-n LIST` | all | Scope **namespaced** resources to these project(s); repeatable or comma-separated. Cluster-scoped objects (ClusterRoles, bindings, SCCs, nodes, users, OAuth, …) are **always** collected, since RBAC/SCC resolution needs them even for one project |
 | `--namespace-fallback` | on | If a namespaced resource can't be listed cluster-wide, read it namespace by namespace (see below). `--namespace-fallback=false` turns it off |
 | `--verbose` | off | Debug logging |
@@ -222,14 +223,14 @@ When you can't (or don't want to) run the binary against the cluster — e.g. yo
 ```bash
 # Linux/macOS (needs oc + jq)
 oc login https://api.cluster.example.com:6443
-./scripts/oc-dump.sh ./openshifthound-dump
+./scripts/oc-dump.sh ./openshifthound-dump         # add --history for past revisions
 openshifthound analyze ./openshifthound-dump
 ```
 
 ```powershell
 # Windows (needs oc on PATH; no jq — JSON is handled natively; PowerShell 7+)
 oc login https://api.cluster.example.com:6443
-pwsh .\scripts\oc-dump.ps1 -OutDir .\openshifthound-dump
+pwsh .\scripts\oc-dump.ps1 -OutDir .\openshifthound-dump   # add -IncludeHistory for past revisions
 .\openshifthound.exe analyze .\openshifthound-dump
 ```
 
@@ -276,7 +277,7 @@ Filters apply in order: focus → tier-zero-only → min-severity.
 
 ### Hardcoded secrets in workloads
 
-`analyze` also flags credentials written directly into a workload's spec — a literal `env` value, or a token in a container's `command`/`args` — not just secret *references*. Each hit becomes an `OSHHardcodedSecret` finding node linked to the workload by `OSHHasHardcodedSecret` (cloud/private keys are marked Tier Zero). Only a redacted finding is stored (field, detector, masked preview), never the value. This runs automatically; no flag needed.
+`analyze` also flags credentials written directly into a workload's spec — a literal `env` value, or a token in a container's `command`/`args` — not just secret *references*. Each hit becomes an `OSHHardcodedSecret` finding node linked to the workload by `OSHHasHardcodedSecret` (cloud/private keys are marked Tier Zero). Only a redacted finding is stored (field, detector, masked preview), never the value. This runs automatically; no flag needed. With `collect --include-history` (or the dump scripts' `--history` / `-IncludeHistory`), the same scan also runs over retained revisions (old ReplicaSets etc.); those findings carry `historical: true` and the revision number, so a secret still recoverable by `oc rollout undo` shows up even after it was removed from the live spec.
 
 ---
 
