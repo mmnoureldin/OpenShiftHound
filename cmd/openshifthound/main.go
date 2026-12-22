@@ -238,6 +238,11 @@ func runWhoAmI(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("whoami", flag.ContinueOnError)
 	c := addCommonFlags(fs)
 	asJSON := fs.Bool("json", false, "print JSON instead of a table")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: openshifthound whoami [flags]")
+		fmt.Fprintln(os.Stderr, "Show the current identity and which resources it may list.\n\nFlags:")
+		fs.PrintDefaults()
+	}
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -325,6 +330,11 @@ func runCollect(ctx context.Context, args []string) error {
 	nsSelector := fs.String("namespace-selector", "", "collect only projects whose labels match this selector (e.g. 'env=prod,tier!=system')")
 	nsRegex := fs.String("namespace-regex", "", "collect only projects whose name matches this regular expression")
 	namespacedOnly := fs.Bool("namespaced-only", false, "skip cluster-scoped objects entirely (warning: weakens RBAC/SCC resolution)")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: openshifthound collect [flags]")
+		fmt.Fprintln(os.Stderr, "Collect raw cluster data into an output folder (read-only; Secret and\nConfigMap bodies are never written, only metadata).\n\nFlags:")
+		fs.PrintDefaults()
+	}
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -577,6 +587,11 @@ func runCheck(ctx context.Context, args []string) error {
 	fs := flag.NewFlagSet("check", flag.ContinueOnError)
 	c := addCommonFlags(fs)
 	asJSON := fs.Bool("json", false, "print the result as JSON")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: openshifthound check [flags]")
+		fmt.Fprintln(os.Stderr, "Preflight: verify the cluster is reachable, you are authenticated, and the\nrequired APIs are served and listable. Exits non-zero if not ready.\n\nFlags:")
+		fs.PrintDefaults()
+	}
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -722,6 +737,7 @@ func runAnalyze(ctx context.Context, args []string) error {
 	tierZeroOnly := fs.Bool("tier-zero-only", false, "keep only nodes on an attack path that reaches Tier Zero")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: openshifthound analyze [flags] <collection-folder>")
+		fmt.Fprintln(os.Stderr, "Turn a collection folder into BloodHound OpenGraph JSON.\n\nFlags:")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {

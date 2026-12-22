@@ -2,21 +2,21 @@
 
 Attack-path analysis for Red Hat OpenShift, built for [BloodHound](https://github.com/SpecterOps/BloodHound) via OpenGraph.
 
-OpenShiftHound reads an OpenShift cluster's identities, permissions and workloads (RBAC, SecurityContextConstraints, users and groups, builds, operators, MachineConfigs, cloud credentials...) and will turn them into a graph that BloodHound can search for paths like *"which service accounts can become root on a node?"* or *"who can reach cluster-admin?"*.
+OpenShiftHound reads an OpenShift cluster's identities, permissions and workloads (RBAC, SecurityContextConstraints, users and groups, builds, operators, MachineConfigs, cloud credentials...) and turns them into a graph that BloodHound can search for paths like *"which service accounts can become root on a node?"* or *"who can reach cluster-admin?"*.
 
-> **Status: early development.** The **collector** works (it reads the cluster and saves raw JSON). The **analyzer** that converts raw data into BloodHound OpenGraph JSON is the next milestone.
+> **Status: functional, pending a real-cluster run.** The **collector** (reads the cluster, saves raw JSON) and the **analyzer** (resolves RBAC/SCC and writes BloodHound OpenGraph JSON) both work and are covered by CI. The remaining step is validation against a live cluster and BloodHound CE — see the [roadmap](docs/ROADMAP.md).
 
 ## How it works
 
 ```
  ┌──────────────┐   HTTPS (read-only)   ┌───────────────┐   raw JSON   ┌────────────┐   OpenGraph JSON   ┌────────────┐
  │  OpenShift   │ ────────────────────▶ │   collect     │ ───────────▶ │  analyze   │ ─────────────────▶ │ BloodHound │
- │  API server  │                       │ (this release)│              │  (planned) │                    │     CE     │
+ │  API server  │                       │               │              │            │                    │     CE     │
  └──────────────┘                       └───────────────┘              └────────────┘                    └────────────┘
 ```
 
-1. **collect** talks to the OpenShift API over HTTPS (no `oc` needed), pages through each resource type and writes one JSON file per type plus a `manifest.json` describing the run.
-2. **analyze** (planned) resolves RBAC and SCC rules offline and writes OpenGraph nodes and edges.
+1. **collect** talks to the OpenShift API over HTTPS (no `oc` needed), pages through each resource type and writes one JSON file per type plus a `manifest.json` describing the run. Secret and ConfigMap bodies are never written — only metadata.
+2. **analyze** resolves RBAC and SCC rules offline and writes OpenGraph nodes and edges, each annotated with a severity and an `oc` command to verify it.
 3. You upload the result to BloodHound CE and explore it.
 
 ## Documentation
@@ -24,7 +24,7 @@ OpenShiftHound reads an OpenShift cluster's identities, permissions and workload
 | Guide | What's in it |
 |---|---|
 | [Installation](docs/INSTALL.md) | Prerequisites, building from source, cross-compiling, setting up a read-only service account |
-| [Usage](docs/USAGE.md) | Authentication options, `whoami`, `collect`, flags, output format, troubleshooting |
+| [Usage](docs/USAGE.md) | Authentication, `check`, `whoami`, `collect`, `analyze`, scoping flags, output format, troubleshooting |
 | [Roadmap](docs/ROADMAP.md) | Current status and planned phases |
 | [Edges & `oc` verification](docs/EDGES.md) | Every edge/finding, what it means, and the `oc` command to verify it |
 | [ATT&CK mapping](docs/ATTACK-MAPPING.md) | Edges mapped to MITRE ATT&CK and severity |
@@ -45,6 +45,8 @@ oc login https://api.cluster.example.com:6443
 ```
 
 Then upload `openshifthound-graph.json` in BloodHound CE under **Administration -> File Ingest**.
+
+Every command prints its flags with `-h`, e.g. `./bin/openshifthound collect -h` or `./bin/openshifthound analyze -h`.
 
 No binary on the cluster? Collect offline with just `oc` + `jq`: `./scripts/oc-dump.sh ./dump && ./bin/openshifthound analyze ./dump`.
 
