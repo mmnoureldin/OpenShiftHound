@@ -53,7 +53,7 @@
     "OSHSCC": {
       "icon": {
         "type": "font-awesome",
-        "name": "shield-alt",
+        "name": "shield-halved",
         "color": "#E67E22"
       }
     },
@@ -102,7 +102,7 @@
     "OSHOperator": {
       "icon": {
         "type": "font-awesome",
-        "name": "cogs",
+        "name": "gears",
         "color": "#E84393"
       }
     },
