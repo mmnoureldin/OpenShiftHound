@@ -358,6 +358,21 @@ Each secret Trivy reports becomes an `OSHHardcodedSecret` node with `from_image:
 
 **Matching:** images are matched to workloads by reference, so the Trivy `ArtifactName` should be the image your workloads actually run. If you scan by digest but deploy by tag (or vice-versa), those findings land as *unmatched* — `analyze` logs the count. Scanning the running-image set (option c) avoids this.
 
+### Comparing pods (capability matrix)
+
+To see at a glance which pods differ — who can read secrets, escape to the node, run as root, reach Tier Zero — build a capability matrix from a collection (pods in columns, capabilities in rows):
+
+```bash
+openshifthound matrix ./dump                       # CSV to stdout
+openshifthound matrix ./dump -o pods.csv           # CSV to a file (open in Excel)
+openshifthound matrix ./dump --format md           # Markdown table
+openshifthound matrix ./dump --only-diff -o diff.csv  # only rows that differ across pods
+```
+
+Rows are grouped: Identity (namespace, service account); Workload security (runs as root, privileged, hostNetwork/PID/IPC, hostPath/socket, automounts token, can escape to node); Secrets (mounts secrets, hardcoded secret, SA can read secrets, SA can mint tokens); RBAC (SA can exec/create pods/manage workloads/impersonate/escalate/bind/use privileged SCC/create SAs/create projects/install operators/write node config/mint cloud creds); Network (ingress allowed by a NetworkPolicy); Reach (reaches Tier Zero / cluster-admin). A final **Differs** column flags every capability where the pods are not all the same — `--only-diff` keeps just those rows. Spec flags (root, hostNetwork, ...) come from the pod objects; capability flags come from the analyzed graph, so it is exactly what BloodHound would show, in table form.
+
+Scope it to one project by collecting with `-n <namespace>` first; the matrix then compares just that project's pods.
+
 ---
 
 ## 6. `scan`: offline manifest secret scan (no cluster)

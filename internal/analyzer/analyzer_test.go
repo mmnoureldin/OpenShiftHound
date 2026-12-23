@@ -1405,3 +1405,58 @@ func TestImageFindingsIngest(t *testing.T) {
 		t.Error("expected a Tier Zero image-secret finding linked to the Deployment")
 	}
 }
+
+// TestPodMatrix checks the capability matrix flags differences between a
+// privileged, secret-reading pod and a plain one.
+func TestPodMatrix(t *testing.T) {
+	privPod := Object{
+		"metadata": map[string]any{"name": "danger", "namespace": "ci"},
+		"spec": map[string]any{
+			"serviceAccountName": "builder",
+			"hostNetwork":        true,
+			"containers": []any{map[string]any{"name": "c",
+				"securityContext": map[string]any{"privileged": true, "runAsUser": int64(0)}}},
+		},
+	}
+	plainPod := Object{
+		"metadata": map[string]any{"name": "safe", "namespace": "ci"},
+		"spec": map[string]any{
+			"serviceAccountName": "default",
+			"containers": []any{map[string]any{"name": "c",
+				"securityContext": map[string]any{"runAsNonRoot": true}}},
+		},
+	}
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces":      {obj("", "ci", nil)},
+		"|pods":            {privPod, plainPod},
+		"|serviceaccounts": {obj("ci", "builder", nil), obj("ci", "default", nil)},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	m := BuildPodMatrix(col, g)
+
+	if len(m.Pods) != 2 {
+		t.Fatalf("expected 2 pod columns, got %d", len(m.Pods))
+	}
+	find := func(cap string) MatrixRow {
+		for _, r := range m.Rows {
+			if r.Capability == cap {
+				return r
+			}
+		}
+		t.Fatalf("row %q not found", cap)
+		return MatrixRow{}
+	}
+	// danger sorts before safe ("ci/danger" < "ci/safe").
+	root := find("Runs as root")
+	if root.Values[0] != "yes" || root.Values[1] != "no" || !root.Differs {
+		t.Errorf("Runs as root = %v (differs=%v), want [yes no] differs", root.Values, root.Differs)
+	}
+	hn := find("hostNetwork")
+	if hn.Values[0] != "yes" || hn.Values[1] != "no" {
+		t.Errorf("hostNetwork = %v, want [yes no]", hn.Values)
+	}
+}

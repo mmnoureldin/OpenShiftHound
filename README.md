@@ -60,6 +60,12 @@ Correlate image-scanner (Trivy) secret findings onto the workloads that run each
 ./bin/openshifthound analyze ./dump --image-findings ./trivy-out/
 ```
 
+Compare pods as a capability matrix (who can read secrets, escape to node, run as root, reach Tier Zero) — CSV or Markdown:
+
+```bash
+./bin/openshifthound matrix ./dump --only-diff -o pods.csv
+```
+
 ### Two ways to collect
 
 `analyze` and `scan` are separate jobs: `collect`/`oc-dump` → `analyze` builds the **attack graph**; `scan` only looks for **hardcoded secrets** in manifest files. For the graph you can gather the data two ways — both feed the same `analyze`:

@@ -19,6 +19,7 @@ package main
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -91,6 +92,8 @@ func main() {
 		err = runAnalyze(ctx, os.Args[2:])
 	case "scan":
 		err = runScan(ctx, os.Args[2:])
+	case "matrix":
+		err = runMatrix(ctx, os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("openshifthound", version)
 	case "help", "-h", "--help":
@@ -128,6 +131,8 @@ Commands:
   analyze   Turn a collection folder into BloodHound OpenGraph JSON
   scan      Scan manifest files/folders (YAML or JSON) for hardcoded secrets
             offline, without a cluster
+  matrix    Compare pods as a capability matrix (CSV/Markdown): who can read
+            secrets, escape to node, run as root, reach Tier Zero, ...
   version   Print the version
 
 Typical flow:
@@ -1313,4 +1318,111 @@ func loadTrivyReports(specs []string) ([]analyzer.ImageReport, error) {
 		reports = append(reports, rs...)
 	}
 	return reports, nil
+}
+
+// ---------------------------------------------------------------------------
+// matrix: pod capability comparison (CSV / Markdown)
+// ---------------------------------------------------------------------------
+
+// runMatrix builds a pod-by-capability matrix from a collection folder, so you
+// can spot differences between pods (secret access, node escape, run-as-root,
+// Tier Zero reach, ...). Output is CSV by default, or Markdown with --format md.
+func runMatrix(_ context.Context, args []string) error {
+	fs := flag.NewFlagSet("matrix", flag.ContinueOnError)
+	output := fs.String("output", "", "write to this file instead of stdout")
+	format := fs.String("format", "csv", "output format: csv or md")
+	onlyDiff := fs.Bool("only-diff", false, "show only capabilities that differ across pods")
+	verbose := fs.Bool("verbose", false, "debug logging")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: openshifthound matrix [flags] <collection-folder>")
+		fmt.Fprintln(os.Stderr, "Compare pods as a capability matrix (pods in columns, capabilities in rows).\n\nFlags:")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *format != "csv" && *format != "md" {
+		return fmt.Errorf("invalid --format %q: want csv or md", *format)
+	}
+	if fs.NArg() != 1 {
+		fs.Usage()
+		return errors.New("expected exactly one collection folder")
+	}
+	log := newLogger(*verbose)
+
+	col, err := analyzer.Load(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	g := analyzer.Analyze(col, log)
+	m := analyzer.BuildPodMatrix(col, g)
+
+	if len(m.Pods) == 0 {
+		return errors.New("no pods found in the collection (was it collected with pods, and scoped to the right namespace?)")
+	}
+
+	var w io.Writer = os.Stdout
+	if *output != "" {
+		f, err := os.Create(*output)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		w = f
+	}
+
+	rows := m.Rows
+	if *onlyDiff {
+		rows = nil
+		for _, r := range m.Rows {
+			if r.Differs {
+				rows = append(rows, r)
+			}
+		}
+	}
+
+	if *format == "md" {
+		writeMatrixMarkdown(w, m.Pods, rows)
+	} else {
+		if err := writeMatrixCSV(w, m.Pods, rows); err != nil {
+			return err
+		}
+	}
+	if *output != "" {
+		fmt.Fprintf(os.Stderr, "Wrote %s (%d pods x %d capabilities)\n", *output, len(m.Pods), len(rows))
+	}
+	return nil
+}
+
+func writeMatrixCSV(w io.Writer, pods []string, rows []analyzer.MatrixRow) error {
+	cw := csv.NewWriter(w)
+	header := append([]string{"Group", "Capability"}, pods...)
+	header = append(header, "Differs")
+	if err := cw.Write(header); err != nil {
+		return err
+	}
+	for _, r := range rows {
+		rec := append([]string{r.Group, r.Capability}, r.Values...)
+		rec = append(rec, boolYesNo(r.Differs))
+		if err := cw.Write(rec); err != nil {
+			return err
+		}
+	}
+	cw.Flush()
+	return cw.Error()
+}
+
+func writeMatrixMarkdown(w io.Writer, pods []string, rows []analyzer.MatrixRow) {
+	fmt.Fprintf(w, "| Group | Capability | %s | Differs |\n", strings.Join(pods, " | "))
+	fmt.Fprintf(w, "|---|---|%s|---|\n", strings.Repeat("---|", len(pods)))
+	for _, r := range rows {
+		fmt.Fprintf(w, "| %s | %s | %s | %s |\n", r.Group, r.Capability, strings.Join(r.Values, " | "), boolYesNo(r.Differs))
+	}
+}
+
+func boolYesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
 }
