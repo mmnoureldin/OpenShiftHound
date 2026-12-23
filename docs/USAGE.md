@@ -228,11 +228,16 @@ openshifthound analyze ./openshifthound-dump
 ```
 
 ```powershell
-# Windows (needs oc on PATH; no jq — JSON is handled natively; PowerShell 7+)
+# Windows (needs oc on PATH; no jq — JSON handled natively).
+# Works on the built-in Windows PowerShell 5.1 and on PowerShell 7+ (pwsh).
 oc login https://api.cluster.example.com:6443
-pwsh .\scripts\oc-dump.ps1 -OutDir .\openshifthound-dump   # add -IncludeHistory for past revisions
+powershell -ExecutionPolicy Bypass -File .\scripts\oc-dump.ps1 -OutDir .\openshifthound-dump
+# (or:  pwsh -File .\scripts\oc-dump.ps1 -OutDir .\openshifthound-dump)
+# add -IncludeHistory for past revisions
 .\openshifthound.exe analyze .\openshifthound-dump
 ```
+
+> On Windows 11 the default is **Windows PowerShell 5.1** (`powershell`), not PowerShell 7 (`pwsh`); the script supports both. Check with `$PSVersionTable.PSVersion`. If you see an execution-policy error, use the `-ExecutionPolicy Bypass` form shown above (it applies to that one run only).
 
 The offline path yields the **same graph** as `collect`, with two exceptions: it does **not** run the opt-in ConfigMap credential scan (`--scan-configmaps`), and it does not support the scoping flags. Secrets and ConfigMaps are written as metadata only — no values leave the cluster — exactly like the binary's default. The hardcoded env/args findings still appear, because workload specs are dumped in full.
 

@@ -20,7 +20,10 @@
   .\openshifthound.exe analyze .\openshifthound-dump
 
 .NOTES
-  Requires PowerShell 7+ (pwsh) and `oc` on PATH.
+  Works on Windows PowerShell 5.1 (the default on Windows 11) and PowerShell 7+.
+  Requires `oc` on PATH. Run with either:
+      powershell -ExecutionPolicy Bypass -File .\scripts\oc-dump.ps1 -OutDir .\dump
+      pwsh       -File .\scripts\oc-dump.ps1 -OutDir .\dump
 #>
 [CmdletBinding()]
 param(
@@ -34,6 +37,28 @@ $ErrorActionPreference = "Stop"
 
 if (-not (Get-Command oc -ErrorAction SilentlyContinue)) {
     Write-Error "oc not found on PATH"; exit 1
+}
+
+# Write UTF-8 WITHOUT a BOM, on both Windows PowerShell 5.1 and 7+. (5.1's
+# `Set-Content -Encoding utf8` prepends a BOM, which Go's JSON parser rejects.)
+function Write-Utf8NoBom([string]$Path, [string]$Text) {
+    $enc = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($Path, $Text, $enc)
+}
+
+# JSON-encode one scalar string (quotes + escaping), "" included.
+function JsonString($s) {
+    if ($null -eq $s) { return 'null' }
+    return (ConvertTo-Json -InputObject ([string]$s) -Compress)
+}
+
+# Serialize a list as a JSON array string. Built element-by-element so it is
+# always a real array — Windows PowerShell 5.1 otherwise unwraps a single-element
+# array into a bare object, which Go's loader would reject.
+function JsonArray($items) {
+    $parts = @()
+    foreach ($it in $items) { $parts += ($it | ConvertTo-Json -Depth 100 -Compress) }
+    return '[' + ($parts -join ',') + ']'
 }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $OutDir "resources") | Out-Null
@@ -128,7 +153,10 @@ foreach ($t in $targets) {
         continue
     }
 
-    $parsed = $raw | ConvertFrom-Json
+    # A native command's multi-line output is captured as a string[]; join it
+    # into one string so ConvertFrom-Json works on Windows PowerShell 5.1 too.
+    $json = if ($raw -is [array]) { $raw -join "`n" } else { [string]$raw }
+    $parsed = $json | ConvertFrom-Json
     $items = New-Object System.Collections.ArrayList
     foreach ($item in @($parsed.items)) {
         Clean-Metadata $item.metadata
@@ -147,11 +175,11 @@ foreach ($t in $targets) {
         }
     }
 
-    $out = [ordered]@{
-        group = $group; version = 'v1'; resource = $resource
-        kind = $resource; namespaced = $true; items = @($items)
-    }
-    ($out | ConvertTo-Json -Depth 100) | Set-Content -Path (Join-Path $OutDir $file) -Encoding utf8
+    $fileJson = '{"group":' + (JsonString $group) +
+        ',"version":"v1","resource":' + (JsonString $resource) +
+        ',"kind":' + (JsonString $resource) +
+        ',"namespaced":true,"items":' + (JsonArray $items) + '}'
+    Write-Utf8NoBom (Join-Path $OutDir $file) $fileJson
     [void]$results.Add([ordered]@{
         group = $group; resource = $resource; kind = $resource
         file = $file; count = $items.Count; complete = $true
@@ -162,15 +190,10 @@ foreach ($t in $targets) {
 $whoamiUser = (& oc whoami 2>$null); if (-not $whoamiUser) { $whoamiUser = 'unknown' }
 $server     = (& oc whoami --show-server 2>$null); if (-not $server) { $server = 'unknown' }
 
-$manifest = [ordered]@{
-    manifestVersion = 1
-    tool            = 'openshifthound'
-    toolVersion     = 'oc-dump-ps'
-    server          = $server
-    authSource      = 'oc-dump'
-    identity        = [ordered]@{ username = $whoamiUser; method = 'oc whoami' }
-    results         = @($results)
-}
-($manifest | ConvertTo-Json -Depth 100) | Set-Content -Path (Join-Path $OutDir "manifest.json") -Encoding utf8
+$identityJson = ([ordered]@{ username = $whoamiUser; method = 'oc whoami' } | ConvertTo-Json -Compress)
+$manifestJson = '{"manifestVersion":1,"tool":"openshifthound","toolVersion":"oc-dump-ps","server":' +
+    (JsonString $server) + ',"authSource":"oc-dump","identity":' + $identityJson +
+    ',"results":' + (JsonArray $results) + '}'
+Write-Utf8NoBom (Join-Path $OutDir "manifest.json") $manifestJson
 
 Write-Host "Wrote $OutDir - now run: openshifthound.exe analyze $OutDir"

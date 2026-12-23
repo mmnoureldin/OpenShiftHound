@@ -72,7 +72,7 @@ oc login https://api.cluster.example.com:6443
 # B. offline, using only the oc CLI (no binary on the cluster)
 oc login https://api.cluster.example.com:6443
 ./scripts/oc-dump.sh ./dump          # Linux/macOS (needs oc + jq)
-pwsh ./scripts/oc-dump.ps1 -OutDir ./dump   # Windows (needs oc; no jq)
+powershell -ExecutionPolicy Bypass -File ./scripts/oc-dump.ps1 -OutDir ./dump   # Windows (PowerShell 5.1 or 7; needs oc, no jq)
 ./bin/openshifthound analyze ./dump
 ```
 
