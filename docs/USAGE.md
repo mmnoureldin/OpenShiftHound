@@ -460,3 +460,125 @@ writers, and so on). Apply them to a **throwaway** cluster, collect, analyze,
 and confirm each expected edge appears. See `deploy/lab/README.md` for the
 file-to-edge map. Never apply them to a real cluster.
 
+
+---
+
+## 11. Collecting with `oc` (manual reference)
+
+The binary and the `oc-dump` scripts do this for you, but if you prefer to drive `oc` yourself — for review, air-gapped transfer, or to feed only part of a cluster — here are the exact commands, and which tool consumes them.
+
+**Two consumers, two input shapes:**
+
+- **`analyze` (the graph)** needs the structured collection folder (`manifest.json` + `resources/<group>_<resource>.json`). You can't hand it loose `oc get` YAML. The supported `oc`-only way to produce that folder is the dump scripts — [`scripts/oc-dump.sh`](../scripts/oc-dump.sh) / [`scripts/oc-dump.ps1`](../scripts/oc-dump.ps1) — which run exactly the `oc get` commands listed below and assemble the folder. Use them when you want the graph without running the binary against the API.
+- **`scan` (hardcoded secrets)** reads any YAML/JSON manifest files, so you can feed it the raw output of any `oc get ... -o yaml` command below.
+
+### What the collector reads (per resource)
+
+Each line is `oc get <resource>.<group> -A -o yaml` (append `> file.yaml` to save). `-A` is harmless on cluster-scoped resources.
+
+```bash
+# RBAC — who can do what (most edges derive from these)
+oc get clusterroles.rbac.authorization.k8s.io -A -o yaml
+oc get clusterrolebindings.rbac.authorization.k8s.io -A -o yaml
+oc get roles.rbac.authorization.k8s.io -A -o yaml
+oc get rolebindings.rbac.authorization.k8s.io -A -o yaml
+
+# SCCs, Pod Security & admission policy
+oc get securitycontextconstraints.security.openshift.io -A -o yaml
+oc get validatingadmissionpolicies.admissionregistration.k8s.io -A -o yaml
+oc get validatingadmissionpolicybindings.admissionregistration.k8s.io -A -o yaml
+oc get mutatingwebhookconfigurations.admissionregistration.k8s.io -A -o yaml
+oc get validatingwebhookconfigurations.admissionregistration.k8s.io -A -o yaml
+oc get clusterpolicies.kyverno.io -A -o yaml      # if Kyverno installed
+oc get policies.kyverno.io -A -o yaml             # if Kyverno installed
+
+# Identities & OAuth
+oc get users.user.openshift.io -A -o yaml
+oc get groups.user.openshift.io -A -o yaml
+oc get identities.user.openshift.io -A -o yaml
+oc get oauths.config.openshift.io -A -o yaml
+oc get oauthclients.oauth.openshift.io -A -o yaml
+
+# Projects & nodes
+oc get namespaces -A -o yaml
+oc get projects.project.openshift.io -A -o yaml
+oc get nodes -A -o yaml
+
+# Workloads (also the source of hardcoded env/args secrets)
+oc get pods -A -o yaml
+oc get deployments.apps -A -o yaml
+oc get daemonsets.apps -A -o yaml
+oc get statefulsets.apps -A -o yaml
+oc get jobs.batch -A -o yaml
+oc get cronjobs.batch -A -o yaml
+oc get deploymentconfigs.apps.openshift.io -A -o yaml
+
+# Service accounts, networking
+oc get serviceaccounts -A -o yaml
+oc get services -A -o yaml
+oc get routes.route.openshift.io -A -o yaml
+oc get networkpolicies.networking.k8s.io -A -o yaml
+
+# Builds & images (image-poisoning paths)
+oc get buildconfigs.build.openshift.io -A -o yaml
+oc get builds.build.openshift.io -A -o yaml
+oc get imagestreams.image.openshift.io -A -o yaml
+
+# Operators / OLM
+oc get subscriptions.operators.coreos.com -A -o yaml
+oc get installplans.operators.coreos.com -A -o yaml
+oc get clusterserviceversions.operators.coreos.com -A -o yaml
+oc get operatorgroups.operators.coreos.com -A -o yaml
+
+# Machine config (node-level write = node takeover)
+oc get machineconfigs.machineconfiguration.openshift.io -A -o yaml
+oc get machineconfigpools.machineconfiguration.openshift.io -A -o yaml
+
+# Tekton (if installed)
+oc get tektonconfigs.operator.tekton.dev -A -o yaml
+oc get pipelineruns.tekton.dev -A -o yaml
+oc get taskruns.tekton.dev -A -o yaml
+
+# Cloud credentials & cluster info
+oc get credentialsrequests.cloudcredential.openshift.io -A -o yaml
+oc get infrastructures.config.openshift.io -A -o yaml
+oc get clusterversions.config.openshift.io -A -o yaml
+```
+
+**Secrets & ConfigMaps — handle with care:**
+
+```bash
+# Secrets: METADATA ONLY — do NOT export values. Names/types are all the graph needs.
+oc get secrets -A -o yaml --show-managed-fields=false \
+  -o jsonpath='{range .items[*]}{.metadata.namespace}{"/"}{.metadata.name}{" "}{.type}{"\n"}{end}'
+
+# ConfigMaps: for the graph, metadata is enough. For `scan` (to catch a secret
+# hardcoded in a ConfigMap), you DO want the data:
+oc get configmaps -A -o yaml > configmaps.yaml
+openshifthound scan configmaps.yaml
+```
+
+### History (optional)
+
+For secrets in past revisions, also dump:
+
+```bash
+oc get replicasets.apps -A -o yaml                 # Deployment history
+oc get replicationcontrollers -A -o yaml           # DeploymentConfig history
+oc get controllerrevisions.apps -A -o yaml         # StatefulSet/DaemonSet history
+```
+
+### Feeding it in
+
+- To build the **graph** from `oc`, run the dump script (it produces the folder `analyze` expects) and then `analyze`:
+  ```bash
+  ./scripts/oc-dump.sh ./dump            # add --history for the three above
+  openshifthound analyze ./dump
+  ```
+- To **scan for hardcoded secrets** from `oc`, dump whatever you like as YAML and point `scan` at it:
+  ```bash
+  oc get deploy,ds,sts,cronjob,job,pods,cm -A -o yaml > manifests.yaml
+  openshifthound scan manifests.yaml
+  ```
+
+`openshifthound collect --list-targets` prints this resource set at any time.
