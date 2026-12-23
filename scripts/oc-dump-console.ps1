@@ -40,11 +40,11 @@ function Clean-Meta($m) {
 
 $Oc = (Get-Command oc -ErrorAction SilentlyContinue).Source
 if (-not $Oc -and (Test-Path .\oc.exe)) { $Oc = (Resolve-Path .\oc.exe).Path }
+if (-not $Oc) { Write-Warning "oc CLI not found. Make 'oc version --client' work (install it / add to PATH, or put oc.exe here), run 'oc login ...', then paste again." }
 
-if (-not $Oc) {
-    Write-Warning "oc CLI not found. Make 'oc version --client' work (install it / add to PATH, or put oc.exe here), run 'oc login ...', then paste again."
-}
-else {
+# NOTE: a single top-level `if` (no `else`) — when pasted into the console, an
+# `else` on its own line is parsed as a separate command and errors.
+if ($Oc) {
     $base = (New-Item -ItemType Directory -Force -Path $OutDir).FullName
     $null = New-Item -ItemType Directory -Force -Path (Join-Path $base 'resources')
 
