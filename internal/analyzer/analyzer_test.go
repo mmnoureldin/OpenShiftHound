@@ -1359,3 +1359,49 @@ func nodeByID(g *graph.Graph, id string) *graph.Node {
 	}
 	return nil
 }
+
+// TestImageFindingsIngest checks that a Trivy secret finding is linked onto the
+// workload that runs the scanned image, and a CRITICAL one is Tier Zero.
+func TestImageFindingsIngest(t *testing.T) {
+	img := "registry.example.com/ci/app:1.0"
+	dep := Object{
+		"metadata": map[string]any{"name": "app", "namespace": "ci"},
+		"spec": map[string]any{"template": map[string]any{"spec": map[string]any{
+			"containers": []any{map[string]any{"name": "c", "image": img}},
+		}}},
+	}
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces":      {obj("", "ci", nil)},
+		"apps|deployments": {dep},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+
+	trivy := []byte(`{"ArtifactName":"registry.example.com/ci/app:1.0","Results":[{"Class":"secret","Secrets":[{"RuleID":"aws-access-key-id","Title":"AWS Access Key","Severity":"CRITICAL"}]}]}`)
+	reports, err := ParseTrivyReports(trivy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked, unmatched := AttachImageFindings(col, g, reports)
+	if linked != 1 || unmatched != 0 {
+		t.Fatalf("linked=%d unmatched=%d, want 1/0", linked, unmatched)
+	}
+
+	wid := graph.WorkloadID("ci", "Deployment", "app")
+	var ok bool
+	for _, e := range g.Edges() {
+		if e.Kind != graph.EdgeHasHardcodedSecret || e.Start != wid {
+			continue
+		}
+		n := nodeByID(g, e.End)
+		if n != nil && n.Properties["from_image"] == true && n.Properties[graph.TierZeroProperty] == graph.TierZeroValue {
+			ok = true
+		}
+	}
+	if !ok {
+		t.Error("expected a Tier Zero image-secret finding linked to the Deployment")
+	}
+}

@@ -193,5 +193,10 @@
     "name": "OSH: Dormant secrets in past revisions",
     "description": "Credentials still recoverable from an old workload revision (oc rollout undo) though removed from the live spec.",
     "query": "MATCH p=(w)-[:OSHHasHardcodedSecret]->(s:OSHHardcodedSecret) WHERE s.historical = true RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH: Image secrets (from scanner) and their workloads",
+    "description": "Secrets an image scanner (Trivy) found inside images, linked to the workloads that run them.",
+    "query": "MATCH p=(w)-[:OSHHasHardcodedSecret]->(s:OSHHardcodedSecret) WHERE s.from_image = true RETURN p LIMIT 500"
   }
 ]

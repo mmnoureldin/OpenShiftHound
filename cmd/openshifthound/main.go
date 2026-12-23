@@ -763,6 +763,8 @@ func runAnalyze(ctx context.Context, args []string) error {
 	fs.Var(&focus, "focus", "keep only the subgraph touching these project(s): their nodes, what those can reach up to Tier Zero, and direct predecessors; repeatable or comma-separated")
 	minSev := fs.String("min-severity", "", "drop edges below this severity: info|medium|high|critical")
 	tierZeroOnly := fs.Bool("tier-zero-only", false, "keep only nodes on an attack path that reaches Tier Zero")
+	var imageFindings multiFlag
+	fs.Var(&imageFindings, "image-findings", "Trivy JSON report(s) to ingest: links image secret findings onto the workloads that run the image; a file, folder or glob, repeatable")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: openshifthound analyze [flags] <collection-folder>")
 		fmt.Fprintln(os.Stderr, "Turn a collection folder into BloodHound OpenGraph JSON.\n\nFlags:")
@@ -801,6 +803,20 @@ func runAnalyze(ctx context.Context, args []string) error {
 	}
 
 	g := analyzer.Analyze(col, log)
+
+	// Ingest external image-scanner (Trivy) findings before scoping, so the
+	// filters below apply to them too.
+	if specs := imageFindings.values(); len(specs) > 0 {
+		reports, err := loadTrivyReports(specs)
+		if err != nil {
+			return err
+		}
+		linked, unmatched := analyzer.AttachImageFindings(col, g, reports)
+		log.Info("image findings ingested", "reports", len(reports), "secretsLinked", linked, "imagesUnmatched", unmatched)
+		if unmatched > 0 {
+			log.Warn("some scanned images matched no workload in this collection (check the image refs match what is deployed)", "count", unmatched)
+		}
+	}
 
 	// Apply analysis-time scoping in order: focus to a project subgraph first,
 	// then narrow to Tier Zero paths, then drop low-severity edges.
@@ -1246,4 +1262,55 @@ func itoa(n int) string {
 		n /= 10
 	}
 	return string(b)
+}
+
+// loadTrivyReports expands the given specs (each a file, a folder, or a glob)
+// into JSON files and parses every one into image reports.
+func loadTrivyReports(specs []string) ([]analyzer.ImageReport, error) {
+	var files []string
+	for _, spec := range specs {
+		info, err := os.Stat(spec)
+		if err == nil && info.IsDir() {
+			err = filepath.WalkDir(spec, func(path string, d os.DirEntry, err error) error {
+				if err != nil {
+					return err
+				}
+				if !d.IsDir() && strings.EqualFold(filepath.Ext(path), ".json") {
+					files = append(files, path)
+				}
+				return nil
+			})
+			if err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if err == nil {
+			files = append(files, spec) // a plain file
+			continue
+		}
+		// Not a direct path: treat as a glob.
+		matches, gerr := filepath.Glob(spec)
+		if gerr != nil {
+			return nil, gerr
+		}
+		if len(matches) == 0 {
+			return nil, fmt.Errorf("no such file, folder or glob match: %s", spec)
+		}
+		files = append(files, matches...)
+	}
+
+	var reports []analyzer.ImageReport
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			return nil, err
+		}
+		rs, err := analyzer.ParseTrivyReports(data)
+		if err != nil {
+			return nil, fmt.Errorf("parsing %s: %w", f, err)
+		}
+		reports = append(reports, rs...)
+	}
+	return reports, nil
 }
