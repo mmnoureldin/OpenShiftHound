@@ -76,6 +76,10 @@ function JsonArray($items) {
 }
 
 New-Item -ItemType Directory -Force -Path (Join-Path $OutDir "resources") | Out-Null
+# Resolve to an absolute path: [System.IO.File]::WriteAllText uses .NET's current
+# directory, which is not always PowerShell's location, so relative paths could
+# write to the wrong place.
+$OutDir = (Resolve-Path $OutDir).Path
 
 # group, resource, metadataOnly(0/1) — mirrors the collector's targets.
 $targets = @(
