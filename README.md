@@ -54,6 +54,12 @@ Scan manifest files for hardcoded secrets without a cluster:
 ./bin/openshifthound scan ./k8s-manifests/        # a folder of YAML/JSON (redacted findings only)
 ```
 
+Correlate image-scanner (Trivy) secret findings onto the workloads that run each image — OpenShiftHound reads only the scanner's JSON, it never pulls images itself (see [USAGE](docs/USAGE.md#image-findings-trivy)):
+
+```bash
+./bin/openshifthound analyze ./dump --image-findings ./trivy-out/
+```
+
 ### Two ways to collect
 
 `analyze` and `scan` are separate jobs: `collect`/`oc-dump` → `analyze` builds the **attack graph**; `scan` only looks for **hardcoded secrets** in manifest files. For the graph you can gather the data two ways — both feed the same `analyze`:

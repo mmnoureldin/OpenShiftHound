@@ -281,34 +281,77 @@ Filters apply in order: focus → tier-zero-only → min-severity.
 
 ### Image findings (Trivy)
 
-OpenShiftHound does not open image layers itself, but it can **ingest an image scanner's results** and link them onto the workloads that run each image, so a secret baked into an image sits beside "who can push/replace it" and "what runs it":
+OpenShiftHound does **not** open image layers or connect to any registry. What it can do is **ingest an external image scanner's results** (Trivy) and link each secret found *inside an image* onto the workloads that run that image — so a credential baked into an image sits beside "who can push/replace it" and "what runs it".
+
+#### What connects to what
+
+The data path is two tools with a clear split, so it's obvious what touches the network:
+
+| Step | Tool | Touches the registry? | Touches the running container? |
+|---|---|---|---|
+| Collect cluster objects | `openshifthound collect` / `oc-dump` | no | no |
+| Scan image contents | **Trivy** (you run it) | **yes — pulls the image** | no |
+| Link findings into the graph | `openshifthound analyze --image-findings` | no | no |
+
+- **OpenShiftHound** only ever reads the local Trivy JSON file(s) you pass it, plus the API objects it already collected. It performs no image pull, no registry call, and no container access.
+- **Trivy** connects to the **registry**, downloads the image's layers and config, scans them locally, then discards them. It scans the **image artifact**, not the live container — it never attaches to a pod or execs into it. "Scanning what's running" simply means pointing Trivy at the same image reference your pods use.
+
+#### Step 1 — install Trivy
 
 ```bash
-openshifthound analyze ./dump --image-findings ./trivy-out/   # a folder, file, or glob; repeatable
+# Linux
+curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin
+# macOS:  brew install trivy      Windows:  choco install trivy   (or download a release binary)
+trivy --version
 ```
 
-Each secret Trivy reports becomes an `OSHHardcodedSecret` node (`from_image: true`) linked to the matching workload/pod by `OSHHasHardcodedSecret`; `CRITICAL` findings are marked Tier Zero. Images are matched to workloads by reference, so the Trivy `ArtifactName` should be the image your workloads actually run.
+#### Step 2 — authenticate to the registry (private images only)
 
-**Producing the Trivy JSON:**
+Trivy reads your Docker credentials. Log in once so the pulls succeed:
 
 ```bash
-# one image, secrets only (fast), to a JSON file
+oc registry login                 # OpenShift internal registry
+docker login registry.example.com  # or any external registry
+```
+
+#### Step 3 — scan the images, writing JSON
+
+```bash
+# a) one image, secrets only (fastest)
 trivy image --scanners secret -f json -o app.json registry.example.com/ci/app:1.0
 
-# secrets + vulnerabilities
+# b) secrets + vulnerabilities
 trivy image --scanners secret,vuln -f json -o app.json registry.example.com/ci/app:1.0
 
-# scan every image currently running in the cluster into a folder
+# c) every image currently running in the cluster, into a folder
 mkdir trivy-out
 oc get pods -A -o jsonpath='{range .items[*].spec.containers[*]}{.image}{"\n"}{end}' \
   | sort -u | while read img; do
     trivy image --scanners secret -f json \
       -o "trivy-out/$(echo "$img" | tr '/:@' '___').json" "$img"
   done
-openshifthound analyze ./dump --image-findings ./trivy-out/
 ```
 
-For private images, authenticate first (Trivy reads your Docker config): `oc registry login` or `docker login <registry>`. Only Trivy's *secret* findings are graphed; vulnerability counts are summarised in the log.
+Option (c) is the recommended one: it scans exactly what is deployed, so every finding matches a workload.
+
+**Air-gapped / no registry pull:** export the image to a tarball and scan the file instead — Trivy makes no network call then:
+
+```bash
+oc image extract registry.example.com/ci/app:1.0 --path /=/tmp/app-fs   # or: docker save <img> -o app.tar
+trivy image --input app.tar --scanners secret -f json -o app.json       # from a saved tar
+```
+
+If the image is already pulled on the host, Trivy reads it from the local Docker daemon cache rather than the registry.
+
+#### Step 4 — ingest into the graph
+
+```bash
+openshifthound analyze ./dump --image-findings ./trivy-out/   # a file, folder, or glob; repeatable
+```
+
+Each secret Trivy reports becomes an `OSHHardcodedSecret` node with `from_image: true`, linked to the matching workload/pod by `OSHHasHardcodedSecret`; a `CRITICAL` finding is marked Tier Zero. Only Trivy's **secret** findings are graphed; vulnerability counts are summarised in the log.
+
+**Matching:** images are matched to workloads by reference, so the Trivy `ArtifactName` should be the image your workloads actually run. If you scan by digest but deploy by tag (or vice-versa), those findings land as *unmatched* — `analyze` logs the count. Scanning the running-image set (option c) avoids this.
 
 ---
 
