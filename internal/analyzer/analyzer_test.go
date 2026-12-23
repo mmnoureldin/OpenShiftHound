@@ -1474,6 +1474,7 @@ func TestAssessPod(t *testing.T) {
 	}
 	dir := writeCollection(t, map[string][]Object{
 		"|namespaces":      {obj("", "ci", nil)},
+		"|nodes":           {obj("", "node1", nil)},
 		"|pods":            {priv},
 		"|serviceaccounts": {obj("ci", "default", nil)},
 	})
