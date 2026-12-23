@@ -20,53 +20,53 @@ func nsName(namespace, name string) string {
 	return namespace + "/" + name
 }
 
-func UserID(name string) string          { return "osh:user:" + name }
-func GroupID(name string) string         { return "osh:group:" + name }
-func IdentityID(name string) string      { return "osh:identity:" + name }
-func NamespaceID(name string) string     { return "osh:ns:" + name }
-func NodeID(name string) string          { return "osh:node:" + name }
-func SCCID(name string) string           { return "osh:scc:" + name }
-func ClusterRoleID(name string) string   { return "osh:clusterrole:" + name }
-func CloudIdentityID(name string) string { return "osh:cloud:" + name }
+func UserID(name string) string          { return "osh_user_" + name }
+func GroupID(name string) string         { return "osh_group_" + name }
+func IdentityID(name string) string      { return "osh_identity_" + name }
+func NamespaceID(name string) string     { return "osh_ns_" + name }
+func NodeID(name string) string          { return "osh_node_" + name }
+func SCCID(name string) string           { return "osh_scc_" + name }
+func ClusterRoleID(name string) string   { return "osh_clusterrole_" + name }
+func CloudIdentityID(name string) string { return "osh_cloud_" + name }
 
-func ServiceAccountID(namespace, name string) string { return "osh:sa:" + nsName(namespace, name) }
-func PodID(namespace, name string) string            { return "osh:pod:" + nsName(namespace, name) }
-func RoleID(namespace, name string) string           { return "osh:role:" + nsName(namespace, name) }
-func SecretID(namespace, name string) string         { return "osh:secret:" + nsName(namespace, name) }
+func ServiceAccountID(namespace, name string) string { return "osh_sa_" + nsName(namespace, name) }
+func PodID(namespace, name string) string            { return "osh_pod_" + nsName(namespace, name) }
+func RoleID(namespace, name string) string           { return "osh_role_" + nsName(namespace, name) }
+func SecretID(namespace, name string) string         { return "osh_secret_" + nsName(namespace, name) }
 func BuildConfigID(namespace, name string) string {
-	return "osh:buildconfig:" + nsName(namespace, name)
+	return "osh_buildconfig_" + nsName(namespace, name)
 }
 func ImageStreamID(namespace, name string) string {
-	return "osh:imagestream:" + nsName(namespace, name)
+	return "osh_imagestream_" + nsName(namespace, name)
 }
-func RouteID(namespace, name string) string     { return "osh:route:" + nsName(namespace, name) }
-func OperatorID(namespace, name string) string  { return "osh:operator:" + nsName(namespace, name) }
-func MachineConfigID(name string) string        { return "osh:machineconfig:" + name }
-func ServiceID(namespace, name string) string   { return "osh:service:" + nsName(namespace, name) }
-func WebhookID(name string) string              { return "osh:webhook:" + name }
-func IdentityProviderID(name string) string     { return "osh:idp:" + name }
-func ConfigMapID(namespace, name string) string { return "osh:configmap:" + nsName(namespace, name) }
+func RouteID(namespace, name string) string     { return "osh_route_" + nsName(namespace, name) }
+func OperatorID(namespace, name string) string  { return "osh_operator_" + nsName(namespace, name) }
+func MachineConfigID(name string) string        { return "osh_machineconfig_" + name }
+func ServiceID(namespace, name string) string   { return "osh_service_" + nsName(namespace, name) }
+func WebhookID(name string) string              { return "osh_webhook_" + name }
+func IdentityProviderID(name string) string     { return "osh_idp_" + name }
+func ConfigMapID(namespace, name string) string { return "osh_configmap_" + nsName(namespace, name) }
 
 // HardcodedSecretID identifies a credential found hardcoded in a workload spec,
 // keyed by the holder's ID and the field (env var / arg index) it was found in.
 func HardcodedSecretID(holderID, field string) string {
-	return "osh:hardcoded:" + holderID + "#" + field
+	return "osh_hardcoded_" + holderID + "#" + field
 }
-func AbsentProjectID(name string) string { return "osh:absentproject:" + name }
+func AbsentProjectID(name string) string { return "osh_absentproject_" + name }
 
 // WorkloadID identifies a workload controller; kind is included because a
 // Deployment and a StatefulSet can share a name in the same namespace.
 func WorkloadID(namespace, kind, name string) string {
-	return "osh:workload:" + namespace + "/" + kind + "/" + name
+	return "osh_workload_" + namespace + "/" + kind + "/" + name
 }
 
 // AdmissionPolicyID identifies a Kyverno policy or a ValidatingAdmissionPolicy.
 // Namespaced Kyverno Policies pass their namespace; cluster-scoped ones pass "".
 func AdmissionPolicyID(namespace, name string) string {
 	if namespace == "" {
-		return "osh:admissionpolicy:" + name
+		return "osh_admissionpolicy_" + name
 	}
-	return "osh:admissionpolicy:" + nsName(namespace, name)
+	return "osh_admissionpolicy_" + nsName(namespace, name)
 }
 
 // SubjectID maps an RBAC subject (the thing a RoleBinding points at) to a node
