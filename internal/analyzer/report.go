@@ -23,11 +23,14 @@ type AttackItem struct {
 type PodAssessment struct {
 	Pod, Namespace, ServiceAccount string
 	RunsAsRoot, Privileged         bool
+	AutomountsToken                bool // SA token is mounted (RCE = instant token theft)
 	ReachesTierZero                bool
 	Items                          []AttackItem
 	ReachablePods                  []string // network lateral targets (this pod as source)
 	CoLocatedPods                  []string // other pods on a node this pod can escape to
 	NetworkIsolated                bool     // a NetworkPolicy restricts ingress to this pod
+	PodCaps                        []string // raw edge kinds present on the pod node
+	SACaps                         []string // raw edge kinds present on the SA node
 }
 
 // capMeta maps a capability to its ATT&CK tactic/technique and a one-line action.
@@ -108,7 +111,9 @@ func assess(col *Collection, g *graph.Graph, o Object) PodAssessment {
 	}
 
 	a := PodAssessment{Pod: nm, Namespace: ns, ServiceAccount: sa,
-		RunsAsRoot: runsAsRoot(o), Privileged: anyContainer(o, func(c Object) bool { return boolAt(c, "securityContext", "privileged") })}
+		RunsAsRoot:      runsAsRoot(o),
+		Privileged:      anyContainer(o, func(c Object) bool { return boolAt(c, "securityContext", "privileged") }),
+		AutomountsToken: automounts(o)}
 
 	has := func(start, kind string) bool {
 		for _, e := range out[start] {
@@ -122,12 +127,14 @@ func assess(col *Collection, g *graph.Graph, o Object) PodAssessment {
 	for kind, meta := range podCapMeta {
 		if has(podID, kind) {
 			a.Items = append(a.Items, AttackItem{meta.tactic, meta.technique, meta.action})
+			a.PodCaps = append(a.PodCaps, kind)
 		}
 	}
 	// SA-level capabilities.
 	for kind, meta := range saCapMeta {
 		if has(saID, kind) {
 			a.Items = append(a.Items, AttackItem{meta.tactic, meta.technique, meta.action})
+			a.SACaps = append(a.SACaps, kind)
 		}
 	}
 	sort.Slice(a.Items, func(i, j int) bool {

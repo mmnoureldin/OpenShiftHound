@@ -385,6 +385,19 @@ openshifthound report --all ./dump -o all-pods.md       # every pod
 
 The report groups enabled actions by ATT&CK tactic — Privilege Escalation (host escape T1611, RBAC escalate/bind T1098, impersonation T1134, privileged SCC T1610), Credential Access (secret read / token mint / hardcoded creds T1552/T1528, cloud creds T1552.005), Execution (deploy container T1610, exec T1609), Persistence (implant image T1525, operator/MachineConfig T1543/T1611) — and lists concrete **Lateral Movement** targets: pods reachable over the network (NetworkPolicy ingress) and pods co-located on a node this pod can escape to (token theft after host escape). It also states whether the pod's ingress is restricted by a NetworkPolicy and whether the pod **reaches Tier Zero (cluster-admin)**.
 
+**Validate the prediction inside the pod.** The report is static (it never execs into the pod). To confirm what an RCE attacker would really get, using the pod's own mounted token:
+
+```bash
+# emit a read-only checklist you run yourself (recommended):
+openshifthound report --pod ci/api ./dump --validate -o check.sh
+oc exec -n ci api -- sh -c "$(cat check.sh)"
+
+# or let the tool exec it for you (LIVE; needs oc on PATH + exec access):
+openshifthound report --pod ci/api ./dump --run
+```
+
+The checklist confirms the foothold (is the SA token mounted, secret-looking env vars, mounted secret volumes, cloud-metadata reachability), each predicted RBAC capability via `kubectl auth can-i`/SelfSubjectAccessReview with that pod's token, and node-escape indicators (effective capabilities, runtime sockets, host mounts). `--run` only runs read-only checks, but it does exec into the pod, so it is opt-in.
+
 ---
 
 ## 6. `scan`: offline manifest secret scan (no cluster)

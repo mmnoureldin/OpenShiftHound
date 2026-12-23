@@ -28,6 +28,7 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path"
 	"path/filepath"
@@ -1441,6 +1442,8 @@ func runReport(_ context.Context, args []string) error {
 	pod := fs.String("pod", "", "pod to assess, as namespace/name (omit with --all)")
 	all := fs.Bool("all", false, "assess every pod in the collection")
 	output := fs.String("output", "", "write to this file instead of stdout")
+	validate := fs.Bool("validate", false, "emit an in-pod validation script (run it yourself via oc exec/oc debug) instead of the report")
+	run := fs.Bool("run", false, "LIVE: exec into the pod with oc and run the validation checks now (needs oc on PATH and exec access)")
 	verbose := fs.Bool("verbose", false, "debug logging")
 	fs.Usage = func() {
 		fmt.Fprintln(os.Stderr, "Usage: openshifthound report (--pod <ns>/<name> | --all) [flags] <collection-folder>")
@@ -1457,6 +1460,9 @@ func runReport(_ context.Context, args []string) error {
 	if *pod == "" && !*all {
 		fs.Usage()
 		return errors.New("give --pod <ns>/<name> or --all")
+	}
+	if (*validate || *run) && *pod == "" {
+		return errors.New("--validate and --run need a single --pod <ns>/<name>")
 	}
 	log := newLogger(*verbose)
 	col, err := analyzer.Load(fs.Arg(0))
@@ -1475,6 +1481,23 @@ func runReport(_ context.Context, args []string) error {
 		w = f
 	}
 
+	// --validate / --run operate on a single pod.
+	if *validate || *run {
+		a, ok := analyzer.AssessPod(col, g, *pod)
+		if !ok {
+			return fmt.Errorf("pod %q not found in the collection", *pod)
+		}
+		script := buildValidationScript(a)
+		if *run {
+			return runValidationLive(a, script)
+		}
+		fmt.Fprint(w, script)
+		if *output != "" {
+			fmt.Fprintf(os.Stderr, "Wrote %s — run it inside the pod:\n  oc exec -n %s %s -- sh -c \"$(cat %s)\"\n", *output, a.Namespace, a.Pod, *output)
+		}
+		return nil
+	}
+
 	if *all {
 		for _, a := range analyzer.AssessAllPods(col, g) {
 			writePodReport(w, a)
@@ -1489,9 +1512,114 @@ func runReport(_ context.Context, args []string) error {
 	return nil
 }
 
+// caniArgs maps a capability edge to `kubectl auth can-i` arguments and a
+// SelfSubjectAccessReview (verb, resource, group, subresource) for the curl path.
+var caniArgs = map[string][4]string{
+	graph.EdgeCanReadSecret:           {"get", "secrets", "", ""},
+	graph.EdgeCanGetToken:             {"create", "serviceaccounts", "", "token"},
+	graph.EdgeCanExec:                 {"create", "pods", "", "exec"},
+	graph.EdgeCanCreatePods:           {"create", "pods", "", ""},
+	graph.EdgeCanManageWorkload:       {"update", "deployments", "apps", ""},
+	graph.EdgeCanImpersonate:          {"impersonate", "users", "", ""},
+	graph.EdgeCanEscalate:             {"escalate", "clusterroles", "rbac.authorization.k8s.io", ""},
+	graph.EdgeCanBind:                 {"create", "clusterrolebindings", "rbac.authorization.k8s.io", ""},
+	graph.EdgeCanUseSCC:               {"use", "securitycontextconstraints", "security.openshift.io", ""},
+	graph.EdgeCanCreateServiceAccount: {"create", "serviceaccounts", "", ""},
+	graph.EdgeCanCreateProject:        {"create", "projectrequests", "project.openshift.io", ""},
+	graph.EdgeCanInstallOperator:      {"create", "subscriptions", "operators.coreos.com", ""},
+	graph.EdgeCanWriteNodeConfig:      {"create", "machineconfigs", "machineconfiguration.openshift.io", ""},
+	graph.EdgeCanMintCloudCred:        {"get", "credentialsrequests", "cloudcredential.openshift.io", ""},
+}
+
+// buildValidationScript produces a read-only POSIX sh script that, run inside
+// the container (the attacker's position after RCE), confirms the capabilities
+// the static analysis predicted — using the pod's own mounted token.
+func buildValidationScript(a analyzer.PodAssessment) string {
+	var b strings.Builder
+	p := func(f string, args ...any) { fmt.Fprintf(&b, f+"\n", args...) }
+	p("#!/bin/sh")
+	p("# OpenShiftHound in-pod validation for %s/%s (service account: %s)", a.Namespace, a.Pod, a.ServiceAccount)
+	p("# Run INSIDE the container (oc exec / oc debug). Read-only; makes no changes.")
+	p("SA=/var/run/secrets/kubernetes.io/serviceaccount")
+	p(`API="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT_HTTPS:-443}"`)
+	p(`TOKEN="$(cat $SA/token 2>/dev/null)"; NS="$(cat $SA/namespace 2>/dev/null)"; CA="$SA/ca.crt"`)
+	p(`say(){ printf '\n== %%s ==\n' "$1"; }`)
+	// cani helper: prefer kubectl (in-cluster), else SelfSubjectAccessReview via curl.
+	p(`cani(){ # verb resource group subresource`)
+	p(`  if command -v kubectl >/dev/null 2>&1; then r="$2"; [ -n "$3" ] && r="$2.$3"; [ -n "$4" ] && r="$r/$4"; kubectl auth can-i "$1" "$r" 2>/dev/null; return; fi`)
+	p(`  [ -z "$TOKEN" ] && { echo "no token"; return; }`)
+	p(`  body="{\"kind\":\"SelfSubjectAccessReview\",\"apiVersion\":\"authorization.k8s.io/v1\",\"spec\":{\"resourceAttributes\":{\"verb\":\"$1\",\"resource\":\"$2\",\"group\":\"$3\",\"subresource\":\"$4\"}}}"`)
+	p(`  curl -s -m 5 --cacert "$CA" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -X POST "$API/apis/authorization.k8s.io/v1/selfsubjectaccessreviews" -d "$body" 2>/dev/null | grep -o '"allowed":[a-z]*' || echo "check failed (no curl?)"; }`)
+
+	p(`say "Foothold (what RCE gives you immediately)"`)
+	p(`echo "identity: $(id 2>/dev/null)"`)
+	p(`if [ -n "$TOKEN" ]; then echo "SA token: PRESENT at $SA/token (namespace $NS) -> you can act as %s"; else echo "SA token: NOT mounted"; fi`, a.ServiceAccount)
+	p(`echo "Secret-looking env vars:"; env | grep -iE 'pass|secret|token|key|cred' | sed 's/=.*/=<redacted>/' || echo "  none"`)
+	p(`echo "Mounted secret volumes:"; mount 2>/dev/null | grep -i secret || echo "  none"`)
+
+	p(`say "Network / lateral"`)
+	p(`curl -s -m 3 http://169.254.169.254/ >/dev/null 2>&1 && echo "cloud metadata 169.254.169.254: REACHABLE" || echo "cloud metadata: not reachable"`)
+	for _, rp := range a.ReachablePods {
+		p(`echo "predicted reachable pod: %s (test: nc -vz <ip> <port>)"`, rp)
+	}
+
+	// Predicted capability confirmations (SA token's effective rights).
+	if len(a.SACaps) > 0 {
+		p(`say "Predicted RBAC capabilities (confirmed with THIS pod's token)"`)
+		for _, cap := range a.SACaps {
+			if args, ok := caniArgs[cap]; ok {
+				label := shortCap(cap)
+				p(`printf '%%-34s ' "%s:"; cani %q %q %q %q`, label, args[0], args[1], args[2], args[3])
+			}
+		}
+	}
+
+	p(`say "Node-escape indicators"`)
+	p(`echo "effective capabilities: $(grep CapEff /proc/self/status 2>/dev/null)"`)
+	p(`echo "runtime sockets:"; ls -l /var/run/docker.sock /run/crio/crio.sock /run/containerd/containerd.sock 2>/dev/null || echo "  none"`)
+	p(`echo "host mounts:"; mount 2>/dev/null | grep -iE ' /host| on /host' || echo "  none obvious"`)
+	if a.Privileged {
+		p(`echo "NOTE: pod spec is PRIVILEGED -> host escape is expected to work."`)
+	}
+
+	p(`say "Summary (from static analysis)"`)
+	p(`echo "Reaches Tier Zero (cluster-admin): %s"`, yn(a.ReachesTierZero))
+	return b.String()
+}
+
+// shortCap turns an edge kind into a short human label for the script output.
+func shortCap(edge string) string {
+	m := map[string]string{
+		graph.EdgeCanReadSecret: "read secrets", graph.EdgeCanGetToken: "mint SA tokens",
+		graph.EdgeCanExec: "exec into pods", graph.EdgeCanCreatePods: "create pods",
+		graph.EdgeCanManageWorkload: "modify workloads", graph.EdgeCanImpersonate: "impersonate",
+		graph.EdgeCanEscalate: "RBAC escalate", graph.EdgeCanBind: "create bindings",
+		graph.EdgeCanUseSCC: "use privileged SCC", graph.EdgeCanCreateServiceAccount: "create service accounts",
+		graph.EdgeCanCreateProject: "create projects", graph.EdgeCanInstallOperator: "install operators",
+		graph.EdgeCanWriteNodeConfig: "write node config", graph.EdgeCanMintCloudCred: "mint cloud creds",
+	}
+	if s, ok := m[edge]; ok {
+		return s
+	}
+	return edge
+}
+
+// runValidationLive execs the validation script inside the pod via `oc`.
+func runValidationLive(a analyzer.PodAssessment, script string) error {
+	if _, err := exec.LookPath("oc"); err != nil {
+		return errors.New("oc not found on PATH (required for --run); use --validate to emit the script and run it yourself")
+	}
+	fmt.Fprintf(os.Stderr, "LIVE: exec'ing read-only checks inside %s/%s via oc...\n", a.Namespace, a.Pod)
+	cmd := exec.Command("oc", "exec", "-n", a.Namespace, a.Pod, "--", "sh", "-c", script)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	return cmd.Run()
+}
+
 func writePodReport(w io.Writer, a analyzer.PodAssessment) {
 	fmt.Fprintf(w, "# Compromise assessment: %s/%s\n\n", a.Namespace, a.Pod)
 	fmt.Fprintf(w, "- Service account: `%s`\n", a.ServiceAccount)
+	fmt.Fprintf(w, "- SA token mounted (RCE = instant token theft): %s\n", yn(a.AutomountsToken))
 	fmt.Fprintf(w, "- Runs as root: %s · Privileged: %s\n", yn(a.RunsAsRoot), yn(a.Privileged))
 	fmt.Fprintf(w, "- Ingress restricted by NetworkPolicy: %s\n", yn(a.NetworkIsolated))
 	fmt.Fprintf(w, "- **Reaches Tier Zero (cluster-admin): %s**\n\n", yn(a.ReachesTierZero))
