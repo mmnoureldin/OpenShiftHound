@@ -1,202 +1,397 @@
 [
   {
-    "name": "OSH: Tier Zero nodes",
-    "description": "The crown jewels \u2014 cluster-admin, admin-equivalent roles, nodes, system:masters, cloud identities.",
-    "query": "MATCH (n:OSHBase) WHERE n.system_tags CONTAINS 'admin_tier_0' RETURN n"
+    "name": "OSH \u00b7 Tier Zero nodes",
+    "description": "The crown jewels (cluster-admin, control-plane secrets, cloud-cred minters, wildcard operators).",
+    "query": "MATCH (n) WHERE n.system_tags CONTAINS 'admin_tier_0' RETURN n"
   },
   {
-    "name": "OSH: Shortest paths from any user to Tier Zero",
-    "description": "How a human user could reach total control, following any attack edge.",
-    "query": "MATCH p=shortestPath((u:OSHUser)-[*1..8]->(t)) WHERE t.system_tags CONTAINS 'admin_tier_0' AND u <> t RETURN p LIMIT 200"
+    "name": "OSH \u00b7 Paths to Tier Zero (<=4 hops)",
+    "description": "Anything that can reach a Tier Zero target within four steps.",
+    "query": "MATCH p=(s)-[*1..4]->(t) WHERE t.system_tags CONTAINS 'admin_tier_0' AND s<>t RETURN p LIMIT 300"
   },
   {
-    "name": "OSH: Shortest paths from any service account to Tier Zero",
-    "description": "The same, starting from workload identities \u2014 the usual foothold after a pod compromise.",
-    "query": "MATCH p=shortestPath((s:OSHServiceAccount)-[*1..8]->(t)) WHERE t.system_tags CONTAINS 'admin_tier_0' AND s <> t RETURN p LIMIT 200"
+    "name": "OSH \u00b7 Users -> Tier Zero",
+    "description": "Human users that can reach cluster-admin / Tier Zero.",
+    "query": "MATCH p=(u:OSHUser)-[*1..5]->(t) WHERE t.system_tags CONTAINS 'admin_tier_0' RETURN p LIMIT 300"
   },
   {
-    "name": "OSH: What can every authenticated user reach that is Tier Zero",
-    "description": "Paths from system:authenticated (i.e. ANY logged-in user) to the crown jewels. These are the worst findings.",
-    "query": "MATCH p=shortestPath((g:OSHGroup {name:'system:authenticated'})-[*1..8]->(t)) WHERE t.system_tags CONTAINS 'admin_tier_0' RETURN p LIMIT 200"
+    "name": "OSH \u00b7 Service accounts -> Tier Zero",
+    "description": "Service accounts (i.e. compromised pods) that can reach Tier Zero.",
+    "query": "MATCH p=(s:OSHServiceAccount)-[*1..5]->(t) WHERE t.system_tags CONTAINS 'admin_tier_0' RETURN p LIMIT 300"
   },
   {
-    "name": "OSH: Who can escape to a node (via SCC)",
-    "description": "Principals who can run a pod under a node-escaping SCC, reaching a cluster node.",
-    "query": "MATCH p=(s)-[:OSHCanUseSCC]->(scc:OSHSCC)-[:OSHCanEscapeToNode]->(n:OSHNode) RETURN p LIMIT 500"
+    "name": "OSH \u00b7 Critical-severity edges",
+    "description": "Every edge the analyzer rates critical.",
+    "query": "MATCH p=(a)-[r]->(b) WHERE r.severity='critical' RETURN p LIMIT 500"
   },
   {
-    "name": "OSH: Pods that can escape to their node",
-    "description": "Running pods that are privileged or ran under a dangerous SCC.",
-    "query": "MATCH p=(:OSHPod)-[:OSHCanEscapeToNode]->(:OSHNode) RETURN p LIMIT 500"
+    "name": "OSH \u00b7 High-severity edges",
+    "description": "Every edge rated high.",
+    "query": "MATCH p=(a)-[r]->(b) WHERE r.severity='high' RETURN p LIMIT 500"
   },
   {
-    "name": "OSH: Who can use a privileged SCC",
-    "description": "Direct CanUseSCC edges to SCCs flagged as node-escaping.",
-    "query": "MATCH p=(s)-[:OSHCanUseSCC]->(scc:OSHSCC) WHERE scc.nodeescape = true RETURN p LIMIT 500"
-  },
-  {
-    "name": "OSH: Who can read secrets (token theft surface)",
-    "description": "CanReadSecret edges; secrets that are SA tokens lead on to those service accounts.",
-    "query": "MATCH p=(s)-[:OSHCanReadSecret]->(x) RETURN p LIMIT 500"
-  },
-  {
-    "name": "OSH: Paths to a cloud identity",
-    "description": "How the cluster graph bridges into the cloud account (continue with AzureHound/AWSHound).",
-    "query": "MATCH p=shortestPath((s)-[*1..8]->(c:OSHCloudIdentity)) RETURN p LIMIT 200"
-  },
-  {
-    "name": "OSH: Who can write node configuration (root on nodes)",
-    "description": "CanWriteNodeConfig via MachineConfig edits.",
-    "query": "MATCH p=(s)-[:OSHCanWriteNodeConfig]->(:OSHNode) RETURN p LIMIT 500"
-  },
-  {
-    "name": "OSH: Who can install operators",
-    "description": "OLM Subscription/OperatorGroup creation \u2014 usually a route to a cluster-admin operator SA.",
-    "query": "MATCH p=(s)-[:OSHCanInstallOperator]->(:OSHNamespace) RETURN p LIMIT 500"
-  },
-  {
-    "name": "OSH: Who can trigger privileged builds",
-    "description": "Docker/Custom strategy builds run as privileged build pods.",
-    "query": "MATCH p=(s)-[:OSHCanTriggerBuild]->(:OSHBuildConfig)-[:OSHCanEscapeToNode]->(:OSHNode) RETURN p LIMIT 500"
-  },
-  {
-    "name": "OSH: External entry points reaching Tier Zero",
-    "description": "From an exposed Route, through its Service and Pod, to the workload identity and onward to a crown jewel.",
-    "query": "MATCH p=shortestPath((r:OSHRoute)-[:OSHRoutesTo|OSHTargets|OSHRunsAs|OSHHasRole|OSHCanUseSCC|OSHCanEscapeToNode|OSHMemberOf|OSHCanReadSecret|OSHCanGetToken*1..10]->(t)) WHERE t.system_tags CONTAINS 'admin_tier_0' RETURN p LIMIT 100"
-  },
-  {
-    "name": "OSH: What a Route exposes",
-    "description": "Each external Route, the Service it hits, and the pods (and their service accounts) behind it.",
-    "query": "MATCH p=(r:OSHRoute)-[:OSHRoutesTo]->(:OSHService)-[:OSHTargets]->(:OSHPod)-[:OSHRunsAs]->(:OSHServiceAccount) RETURN p LIMIT 500"
-  },
-  {
-    "name": "OSH: Admission policies not enforcing",
-    "description": "Kyverno/VAP policies in audit or warn mode \u2014 present but blocking nothing.",
-    "query": "MATCH (p:OSHAdmissionPolicy) WHERE p.enforcing = false RETURN p"
-  },
-  {
-    "name": "OSH: Namespaces with no enforcing admission policy",
-    "description": "Namespaces that no enforcing Kyverno/VAP policy governs \u2014 nothing would stop a dangerous pod there.",
-    "query": "MATCH (ns:OSHNamespace) WHERE NOT (:OSHAdmissionPolicy)-[:OSHGoverns]->(ns) RETURN ns"
-  },
-  {
-    "name": "OSH: Namespaces where a privileged pod can be created",
-    "description": "After evaluating PSA labels and enforcing policies: namespaces with no block on privileged pods \u2014 the real node-escape-by-creation surface.",
-    "query": "MATCH (ns:OSHNamespace) WHERE ns.privileged_pod_creatable = true RETURN ns"
-  },
-  {
-    "name": "OSH: Who can create a privileged pod and escape to a node",
-    "description": "CanCreatePods into a namespace that does NOT block privileged, combined with use of a node-escaping SCC.",
-    "query": "MATCH (s)-[:OSHCanCreatePods]->(ns:OSHNamespace) WHERE ns.privileged_pod_creatable = true MATCH (s)-[:OSHCanUseSCC]->(scc:OSHSCC {nodeescape:true}) RETURN s, ns, scc LIMIT 500"
-  },
-  {
-    "name": "OSH: Running privileged pods that violate admission policy",
-    "description": "Privileged/host pods in namespaces that now enforce a block \u2014 policy drift or an exception worth reviewing.",
-    "query": "MATCH p=(pod:OSHPod)-[e:OSHCanEscapeToNode]->(:OSHNode) WHERE e.admission_conflict = true RETURN p"
-  },
-  {
-    "name": "OSH: What blocks each namespace (mitigations)",
-    "description": "Which policy (or PSA) blocks which control in each namespace.",
-    "query": "MATCH p=(:OSHAdmissionPolicy)-[:OSHMitigates]->(:OSHNamespace) RETURN p LIMIT 500"
-  },
-  {
-    "name": "OSH: SCC/PSA-exempt namespaces (run-level)",
-    "description": "Namespaces labelled openshift.io/run-level 0 or 1 \u2014 exempt from SCC and Pod Security, so privileged pods are always creatable.",
-    "query": "MATCH (ns:OSHNamespace) WHERE ns.psa_exempt = true RETURN ns"
-  },
-  {
-    "name": "OSH: Who can read a Tier Zero / control-plane secret",
-    "description": "Paths to crown-jewel secrets (etcd, kube-apiserver, kubeadmin, router certs, ...).",
-    "query": "MATCH p=(s)-[:OSHCanReadSecret]->(sec:OSHSecret) WHERE sec.system_tags CONTAINS 'admin_tier_0' RETURN p LIMIT 200"
-  },
-  {
-    "name": "OSH: Insecure (cleartext) Routes",
-    "description": "Externally exposed Routes with no TLS block.",
-    "query": "MATCH (r:OSHRoute) WHERE r.insecure = true RETURN r"
-  },
-  {
-    "name": "OSH: Pods escaping via host mounts or capabilities",
-    "description": "Node-escape edges annotated with why (hostPath, runtime-socket, cap:SYS_ADMIN, hostNetwork, ...).",
-    "query": "MATCH p=(:OSHPod)-[e:OSHCanEscapeToNode]->(:OSHNode) WHERE e.via CONTAINS 'cap:' OR e.via CONTAINS 'hostPath' OR e.via CONTAINS 'runtime-socket' OR e.via CONTAINS 'hostNetwork' RETURN p LIMIT 500"
-  },
-  {
-    "name": "OSH: ConfigMaps with embedded secrets",
-    "description": "ConfigMaps where a hardcoded credential was detected (requires collect --scan-configmaps).",
-    "query": "MATCH (c:OSHConfigMap) WHERE c.embedded_secret = true RETURN c"
-  },
-  {
-    "name": "OSH: Fail-open admission webhooks",
-    "description": "Webhook configurations with failurePolicy Ignore \u2014 bypassable by taking the webhook down.",
-    "query": "MATCH (w:OSHWebhook) WHERE w.fail_open = true RETURN w"
-  },
-  {
-    "name": "OSH: Weak identity providers",
-    "description": "Configured identity providers of a weak type (e.g. HTPasswd).",
-    "query": "MATCH (p:OSHIdentityProvider) WHERE p.weak = true RETURN p"
-  },
-  {
-    "name": "OSH: Dangling references (create an absent account to inherit a grant)",
-    "description": "A grant points at a ServiceAccount/project that doesn't exist; whoever can create it inherits the grant. Shows paths to Tier Zero.",
-    "query": "MATCH p=(s)-[:OSHCanCreateServiceAccount|OSHCanCreateProject]->(a)-[:OSHContains|OSHHasRole|OSHCanUseSCC|OSHCanEscapeToNode*1..5]->(t) WHERE t.system_tags CONTAINS 'admin_tier_0' RETURN p LIMIT 100"
-  },
-  {
-    "name": "OSH: Absent (dangling) service accounts",
-    "description": "ServiceAccounts referenced by a binding or SCC grant but not present in the cluster.",
-    "query": "MATCH (s:OSHAbsentServiceAccount) RETURN s"
-  },
-  {
-    "name": "OSH: Tekton namespaces with an SCC override",
-    "description": "Namespaces whose operator.tekton.dev/scc annotation requests a non-default SCC for pipeline workloads.",
-    "query": "MATCH (ns:OSHNamespace) WHERE ns.tekton_scc_override IS NOT NULL RETURN ns"
-  },
-  {
-    "name": "OSH: Flat-network namespaces (no NetworkPolicy)",
-    "description": "Namespaces with no NetworkPolicy - no network isolation between pods.",
-    "query": "MATCH (ns:OSHNamespace) WHERE ns.has_networkpolicies = false RETURN ns"
-  },
-  {
-    "name": "OSH: Privileged workload templates",
-    "description": "Workload controllers whose pod template is privileged/host - every pod they create can escape.",
-    "query": "MATCH p=(w:OSHWorkload)-[:OSHCanEscapeToNode]->(:OSHNode) WHERE w.privileged_template = true RETURN p LIMIT 500"
-  },
-  {
-    "name": "OSH: Node blast radius (node -> service accounts)",
-    "description": "From a node, the pods it hosts and the service-account tokens exposed by compromising it.",
-    "query": "MATCH p=(n:OSHNode)-[:OSHHostsPod]->(:OSHPod)-[:OSHRunsAs]->(:OSHServiceAccount) RETURN p LIMIT 500"
-  },
-  {
-    "name": "OSH: Who can modify a workload and run as its SA",
-    "description": "CanManageWorkload into a namespace, then the controllers there and the identities they run as.",
-    "query": "MATCH p=(s)-[:OSHCanManageWorkload]->(ns:OSHNamespace)-[:OSHContains]->(w:OSHWorkload)-[:OSHRunsAs]->(:OSHServiceAccount) RETURN p LIMIT 200"
-  },
-  {
-    "name": "OSH: Image-poisoning blast radius",
-    "description": "From who can push to an image stream, through the workloads/pods that run it, to the identities they run as.",
-    "query": "MATCH p=(s)-[:OSHCanPushImage]->(is:OSHImageStream)-[:OSHPulledBy]->(w)-[:OSHRunsAs]->(:OSHServiceAccount) RETURN p LIMIT 300"
-  },
-  {
-    "name": "OSH: Lateral reachability into a pod",
-    "description": "Pods/namespaces a NetworkPolicy allows to reach a target pod (ingress).",
-    "query": "MATCH p=(src)-[:OSHAllowsIngress]->(dst:OSHPod) RETURN p LIMIT 500"
-  },
-  {
-    "name": "OSH: Critical-severity edges",
-    "description": "Every edge the analyzer rates critical (direct takeover / node / cluster-admin).",
-    "query": "MATCH (a)-[r]->(b) WHERE r.severity = 'critical' RETURN a,r,b LIMIT 1000"
-  },
-  {
-    "name": "OSH: Hardcoded secrets in workloads",
-    "description": "Credentials written directly into a pod/workload spec (env value or command/args).",
+    "name": "OSH \u00b7 Hardcoded secrets (all)",
+    "description": "All hardcoded-secret findings (env/args, ConfigMaps, image-scan, historical).",
     "query": "MATCH p=(w)-[:OSHHasHardcodedSecret]->(s:OSHHardcodedSecret) RETURN p LIMIT 500"
   },
   {
-    "name": "OSH: Dormant secrets in past revisions",
-    "description": "Credentials still recoverable from an old workload revision (oc rollout undo) though removed from the live spec.",
-    "query": "MATCH p=(w)-[:OSHHasHardcodedSecret]->(s:OSHHardcodedSecret) WHERE s.historical = true RETURN p LIMIT 500"
+    "name": "OSH \u00b7 Hardcoded secrets (live, in-spec)",
+    "description": "Secrets hardcoded in the current workload spec (excludes historical & image-scan).",
+    "query": "MATCH p=(w)-[:OSHHasHardcodedSecret]->(s:OSHHardcodedSecret) WHERE s.historical IS NULL AND s.from_image IS NULL RETURN p LIMIT 500"
   },
   {
-    "name": "OSH: Image secrets (from scanner) and their workloads",
-    "description": "Secrets an image scanner (Trivy) found inside images, linked to the workloads that run them.",
-    "query": "MATCH p=(w)-[:OSHHasHardcodedSecret]->(s:OSHHardcodedSecret) WHERE s.from_image = true RETURN p LIMIT 500"
+    "name": "OSH \u00b7 Hardcoded secrets (dormant / past revisions)",
+    "description": "Secrets recoverable from an old revision via rollout undo.",
+    "query": "MATCH p=(w)-[:OSHHasHardcodedSecret]->(s:OSHHardcodedSecret) WHERE s.historical=true RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH \u00b7 Hardcoded secrets (from image scan)",
+    "description": "Secrets found inside images by Trivy ingestion.",
+    "query": "MATCH p=(w)-[:OSHHasHardcodedSecret]->(s:OSHHardcodedSecret) WHERE s.from_image=true RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH \u00b7 Who can read secrets or mint tokens",
+    "description": "Credential-access edges.",
+    "query": "MATCH p=()-[:OSHCanReadSecret|OSHCanGetToken]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH \u00b7 Container escape to node",
+    "description": "Pods/SCCs that can break out to the host node.",
+    "query": "MATCH p=()-[:OSHCanEscapeToNode]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH \u00b7 Privileged SCC usage",
+    "description": "Who can use an SCC that allows privilege escalation.",
+    "query": "MATCH p=(s)-[:OSHCanUseSCC]->(scc:OSHSCC) RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH \u00b7 External exposure (route -> service -> pods)",
+    "description": "How external routes reach pods.",
+    "query": "MATCH p=(r:OSHRoute)-[:OSHRoutesTo]->(svc)-[:OSHTargets]->(pod) RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH \u00b7 Lateral reachability (NetworkPolicy ingress)",
+    "description": "Pods/namespaces a NetworkPolicy lets reach a target pod.",
+    "query": "MATCH p=(src)-[:OSHAllowsIngress]->(dst:OSHPod) RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH \u00b7 Impersonation",
+    "description": "Subjects that can impersonate other subjects.",
+    "query": "MATCH p=()-[:OSHCanImpersonate]->() RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH \u00b7 Self-provisioner (can create projects)",
+    "description": "Who can create new projects.",
+    "query": "MATCH p=()-[:OSHCanCreateProject]->() RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH \u00b7 cluster-admin holders",
+    "description": "Subjects bound to the cluster-admin ClusterRole.",
+    "query": "MATCH p=(s)-[:OSHHasRole]->(r:OSHClusterRole) WHERE r.name = 'cluster-admin' RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH inventory \u00b7 users",
+    "description": "List all users (OSHUser).",
+    "query": "MATCH (n:OSHUser) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 groups",
+    "description": "List all groups (OSHGroup).",
+    "query": "MATCH (n:OSHGroup) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 service accounts",
+    "description": "List all service accounts (OSHServiceAccount).",
+    "query": "MATCH (n:OSHServiceAccount) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 identities",
+    "description": "List all identities (OSHIdentity).",
+    "query": "MATCH (n:OSHIdentity) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 namespaces/projects",
+    "description": "List all namespaces/projects (OSHNamespace).",
+    "query": "MATCH (n:OSHNamespace) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 pods",
+    "description": "List all pods (OSHPod).",
+    "query": "MATCH (n:OSHPod) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 nodes",
+    "description": "List all nodes (OSHNode).",
+    "query": "MATCH (n:OSHNode) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 SecurityContextConstraints",
+    "description": "List all SecurityContextConstraints (OSHSCC).",
+    "query": "MATCH (n:OSHSCC) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 ClusterRoles",
+    "description": "List all ClusterRoles (OSHClusterRole).",
+    "query": "MATCH (n:OSHClusterRole) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 Roles",
+    "description": "List all Roles (OSHRole).",
+    "query": "MATCH (n:OSHRole) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 secrets (metadata)",
+    "description": "List all secrets (metadata) (OSHSecret).",
+    "query": "MATCH (n:OSHSecret) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 BuildConfigs",
+    "description": "List all BuildConfigs (OSHBuildConfig).",
+    "query": "MATCH (n:OSHBuildConfig) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 ImageStreams",
+    "description": "List all ImageStreams (OSHImageStream).",
+    "query": "MATCH (n:OSHImageStream) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 routes",
+    "description": "List all routes (OSHRoute).",
+    "query": "MATCH (n:OSHRoute) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 operators",
+    "description": "List all operators (OSHOperator).",
+    "query": "MATCH (n:OSHOperator) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 MachineConfigs",
+    "description": "List all MachineConfigs (OSHMachineConfig).",
+    "query": "MATCH (n:OSHMachineConfig) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 cloud identities",
+    "description": "List all cloud identities (OSHCloudIdentity).",
+    "query": "MATCH (n:OSHCloudIdentity) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 services",
+    "description": "List all services (OSHService).",
+    "query": "MATCH (n:OSHService) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 admission policies",
+    "description": "List all admission policies (OSHAdmissionPolicy).",
+    "query": "MATCH (n:OSHAdmissionPolicy) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 flagged ConfigMaps",
+    "description": "List all flagged ConfigMaps (OSHConfigMap).",
+    "query": "MATCH (n:OSHConfigMap) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 hardcoded-secret findings",
+    "description": "List all hardcoded-secret findings (OSHHardcodedSecret).",
+    "query": "MATCH (n:OSHHardcodedSecret) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 admission webhooks",
+    "description": "List all admission webhooks (OSHWebhook).",
+    "query": "MATCH (n:OSHWebhook) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 identity providers",
+    "description": "List all identity providers (OSHIdentityProvider).",
+    "query": "MATCH (n:OSHIdentityProvider) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 workloads (Deployments etc.)",
+    "description": "List all workloads (Deployments etc.) (OSHWorkload).",
+    "query": "MATCH (n:OSHWorkload) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 referenced-but-absent projects",
+    "description": "List all referenced-but-absent projects (OSHAbsentProject).",
+    "query": "MATCH (n:OSHAbsentProject) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH inventory \u00b7 referenced-but-absent service accounts",
+    "description": "List all referenced-but-absent service accounts (OSHAbsentServiceAccount).",
+    "query": "MATCH (n:OSHAbsentServiceAccount) RETURN n LIMIT 1000"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHMemberOf",
+    "description": "user/SA is a member of a group.",
+    "query": "MATCH p=()-[:OSHMemberOf]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHHasIdentity",
+    "description": "user has an OAuth identity.",
+    "query": "MATCH p=()-[:OSHHasIdentity]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHContains",
+    "description": "namespace contains an object.",
+    "query": "MATCH p=()-[:OSHContains]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHRunsAs",
+    "description": "pod/workload runs as a service account.",
+    "query": "MATCH p=()-[:OSHRunsAs]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHMountsSecret",
+    "description": "pod mounts/references a secret.",
+    "query": "MATCH p=()-[:OSHMountsSecret]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHHasHardcodedSecret",
+    "description": "workload has a hardcoded secret.",
+    "query": "MATCH p=()-[:OSHHasHardcodedSecret]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHScheduledOn",
+    "description": "pod is scheduled on a node.",
+    "query": "MATCH p=()-[:OSHScheduledOn]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHHostsPod",
+    "description": "node hosts a pod.",
+    "query": "MATCH p=()-[:OSHHostsPod]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHHasRole",
+    "description": "subject holds a (cluster)role.",
+    "query": "MATCH p=()-[:OSHHasRole]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHGrants",
+    "description": "role grants a permission.",
+    "query": "MATCH p=()-[:OSHGrants]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanImpersonate",
+    "description": "subject can impersonate another subject.",
+    "query": "MATCH p=()-[:OSHCanImpersonate]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanEscalate",
+    "description": "subject can escalate privileges.",
+    "query": "MATCH p=()-[:OSHCanEscalate]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanBind",
+    "description": "subject can create/modify RBAC bindings.",
+    "query": "MATCH p=()-[:OSHCanBind]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanCreatePods",
+    "description": "subject can create pods.",
+    "query": "MATCH p=()-[:OSHCanCreatePods]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanExec",
+    "description": "subject can exec into pods.",
+    "query": "MATCH p=()-[:OSHCanExec]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanReadSecret",
+    "description": "subject can read secrets.",
+    "query": "MATCH p=()-[:OSHCanReadSecret]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanGetToken",
+    "description": "subject can mint SA tokens.",
+    "query": "MATCH p=()-[:OSHCanGetToken]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanManageWorkload",
+    "description": "subject can create/modify workloads.",
+    "query": "MATCH p=()-[:OSHCanManageWorkload]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanUseSCC",
+    "description": "subject can use an SCC.",
+    "query": "MATCH p=()-[:OSHCanUseSCC]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHAllowsPrivilege",
+    "description": "SCC allows a privilege escalation.",
+    "query": "MATCH p=()-[:OSHAllowsPrivilege]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanEscapeToNode",
+    "description": "pod/SCC can escape to the node.",
+    "query": "MATCH p=()-[:OSHCanEscapeToNode]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanTriggerBuild",
+    "description": "subject can trigger a (privileged) build.",
+    "query": "MATCH p=()-[:OSHCanTriggerBuild]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanPushImage",
+    "description": "subject can push to an ImageStream.",
+    "query": "MATCH p=()-[:OSHCanPushImage]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHPulledBy",
+    "description": "ImageStream is pulled by a workload.",
+    "query": "MATCH p=()-[:OSHPulledBy]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanInstallOperator",
+    "description": "subject can install an operator.",
+    "query": "MATCH p=()-[:OSHCanInstallOperator]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanWriteNodeConfig",
+    "description": "subject can write node config (MachineConfig).",
+    "query": "MATCH p=()-[:OSHCanWriteNodeConfig]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanMintCloudCred",
+    "description": "subject/operator can mint cloud credentials.",
+    "query": "MATCH p=()-[:OSHCanMintCloudCred]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHRoutesTo",
+    "description": "route routes to a service.",
+    "query": "MATCH p=()-[:OSHRoutesTo]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHTargets",
+    "description": "service targets pods.",
+    "query": "MATCH p=()-[:OSHTargets]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHAllowsIngress",
+    "description": "NetworkPolicy allows ingress to a pod.",
+    "query": "MATCH p=()-[:OSHAllowsIngress]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHGoverns",
+    "description": "admission policy governs a namespace/workload.",
+    "query": "MATCH p=()-[:OSHGoverns]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHMitigates",
+    "description": "admission policy mitigates a risk.",
+    "query": "MATCH p=()-[:OSHMitigates]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHUsesProvider",
+    "description": "cluster uses an identity provider.",
+    "query": "MATCH p=()-[:OSHUsesProvider]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanCreateServiceAccount",
+    "description": "subject can create service accounts.",
+    "query": "MATCH p=()-[:OSHCanCreateServiceAccount]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH edge \u00b7 OSHCanCreateProject",
+    "description": "subject can create projects (self-provisioner).",
+    "query": "MATCH p=()-[:OSHCanCreateProject]->() RETURN p LIMIT 500"
   }
 ]
