@@ -53,7 +53,7 @@
     "OSHSCC": {
       "icon": {
         "type": "font-awesome",
-        "name": "shield-halved",
+        "name": "user-shield",
         "color": "#E67E22"
       }
     },
@@ -95,14 +95,14 @@
     "OSHRoute": {
       "icon": {
         "type": "font-awesome",
-        "name": "route",
+        "name": "road",
         "color": "#3498DB"
       }
     },
     "OSHOperator": {
       "icon": {
         "type": "font-awesome",
-        "name": "gears",
+        "name": "puzzle-piece",
         "color": "#E84393"
       }
     },
