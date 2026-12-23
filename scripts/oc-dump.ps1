@@ -35,8 +35,22 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-if (-not (Get-Command oc -ErrorAction SilentlyContinue)) {
-    Write-Error "oc not found on PATH"; exit 1
+# Guard against being pasted into the console instead of run as a file: there
+# the param() block doesn't bind and $OutDir arrives empty.
+if ([string]::IsNullOrWhiteSpace($OutDir)) { $OutDir = "openshifthound-dump" }
+
+# Resolve the oc CLI: PATH first, then an oc.exe sitting next to this script.
+$Oc = $null
+$ocCmd = Get-Command oc -ErrorAction SilentlyContinue
+if ($ocCmd) {
+    $Oc = $ocCmd.Source
+}
+elseif ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot 'oc.exe'))) {
+    $Oc = (Join-Path $PSScriptRoot 'oc.exe')
+}
+if (-not $Oc) {
+    Write-Error "oc CLI not found. Install the OpenShift client so 'oc version' works, add it to PATH (or drop oc.exe next to this script), then 'oc login ...' and re-run."
+    exit 1
 }
 
 # Write UTF-8 WITHOUT a BOM, on both Windows PowerShell 5.1 and 7+. (5.1's
@@ -147,7 +161,7 @@ foreach ($t in $targets) {
     $core = if ($group) { $group } else { 'core' }
     $file = "resources/${core}_${resource}.json"
 
-    $raw = & oc get $sel -A -o json 2>$null
+    $raw = & $Oc get $sel -A -o json 2>$null
     if ($LASTEXITCODE -ne 0 -or -not $raw) {
         Write-Host "skip (no access or not served): $sel"
         continue
@@ -187,8 +201,8 @@ foreach ($t in $targets) {
     Write-Host "collected $sel ($($items.Count))"
 }
 
-$whoamiUser = (& oc whoami 2>$null); if (-not $whoamiUser) { $whoamiUser = 'unknown' }
-$server     = (& oc whoami --show-server 2>$null); if (-not $server) { $server = 'unknown' }
+$whoamiUser = (& $Oc whoami 2>$null); if (-not $whoamiUser) { $whoamiUser = 'unknown' }
+$server     = (& $Oc whoami --show-server 2>$null); if (-not $server) { $server = 'unknown' }
 
 $identityJson = ([ordered]@{ username = $whoamiUser; method = 'oc whoami' } | ConvertTo-Json -Compress)
 $manifestJson = '{"manifestVersion":1,"tool":"openshifthound","toolVersion":"oc-dump-ps","server":' +
