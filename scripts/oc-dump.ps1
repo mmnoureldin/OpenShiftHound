@@ -33,7 +33,12 @@ param(
     [switch]$IncludeHistory
 )
 
-$ErrorActionPreference = "Stop"
+# NOTE: deliberately NOT "Stop". `oc` writes a 403 to stderr for any resource
+# this account can't list (identities, oauths, machineconfigs are common); under
+# "Stop" that stderr is promoted to a terminating error and aborts the whole run
+# at the first forbidden resource. With "Continue" those are redirected to $null
+# and skipped via the $LASTEXITCODE check, so collection proceeds.
+$ErrorActionPreference = "Continue"
 
 # Guard against being pasted into the console instead of run as a file: there
 # the param() block doesn't bind and $OutDir arrives empty.

@@ -14,6 +14,10 @@
 $OutDir = "openshifthound-dump"   # where to write the collection
 $IncludeHistory = $false          # $true also dumps old ReplicaSets etc.
 
+# Don't let a 403 on one resource (oc writes it to stderr) abort the run if the
+# session happens to have ErrorActionPreference=Stop; such resources are skipped.
+$ErrorActionPreference = "Continue"
+
 function Write-Utf8NoBom([string]$Path, [string]$Text) {
     $enc = New-Object System.Text.UTF8Encoding($false)
     [System.IO.File]::WriteAllText($Path, $Text, $enc)
