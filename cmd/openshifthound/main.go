@@ -94,6 +94,8 @@ func main() {
 		err = runScan(ctx, os.Args[2:])
 	case "matrix":
 		err = runMatrix(ctx, os.Args[2:])
+	case "report":
+		err = runReport(ctx, os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Println("openshifthound", version)
 	case "help", "-h", "--help":
@@ -133,6 +135,9 @@ Commands:
             offline, without a cluster
   matrix    Compare pods as a capability matrix (CSV/Markdown): who can read
             secrets, escape to node, run as root, reach Tier Zero, ...
+  report    Per-pod compromise assessment mapped to MITRE ATT&CK: what an
+            attacker can do if a pod is compromised (escalation, lateral
+            movement, credential access, persistence)
   version   Print the version
 
 Typical flow:
@@ -1421,6 +1426,108 @@ func writeMatrixMarkdown(w io.Writer, pods []string, rows []analyzer.MatrixRow) 
 }
 
 func boolYesNo(b bool) string {
+	if b {
+		return "yes"
+	}
+	return "no"
+}
+
+// ---------------------------------------------------------------------------
+// report: per-pod compromise assessment mapped to MITRE ATT&CK
+// ---------------------------------------------------------------------------
+
+func runReport(_ context.Context, args []string) error {
+	fs := flag.NewFlagSet("report", flag.ContinueOnError)
+	pod := fs.String("pod", "", "pod to assess, as namespace/name (omit with --all)")
+	all := fs.Bool("all", false, "assess every pod in the collection")
+	output := fs.String("output", "", "write to this file instead of stdout")
+	verbose := fs.Bool("verbose", false, "debug logging")
+	fs.Usage = func() {
+		fmt.Fprintln(os.Stderr, "Usage: openshifthound report (--pod <ns>/<name> | --all) [flags] <collection-folder>")
+		fmt.Fprintln(os.Stderr, "If a pod is compromised, what can the attacker do? Grouped by MITRE ATT&CK.\n\nFlags:")
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		fs.Usage()
+		return errors.New("expected exactly one collection folder")
+	}
+	if *pod == "" && !*all {
+		fs.Usage()
+		return errors.New("give --pod <ns>/<name> or --all")
+	}
+	log := newLogger(*verbose)
+	col, err := analyzer.Load(fs.Arg(0))
+	if err != nil {
+		return err
+	}
+	g := analyzer.Analyze(col, log)
+
+	var w io.Writer = os.Stdout
+	if *output != "" {
+		f, err := os.Create(*output)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		w = f
+	}
+
+	if *all {
+		for _, a := range analyzer.AssessAllPods(col, g) {
+			writePodReport(w, a)
+		}
+		return nil
+	}
+	a, ok := analyzer.AssessPod(col, g, *pod)
+	if !ok {
+		return fmt.Errorf("pod %q not found in the collection (use namespace/name; try --all to list)", *pod)
+	}
+	writePodReport(w, a)
+	return nil
+}
+
+func writePodReport(w io.Writer, a analyzer.PodAssessment) {
+	fmt.Fprintf(w, "# Compromise assessment: %s/%s\n\n", a.Namespace, a.Pod)
+	fmt.Fprintf(w, "- Service account: `%s`\n", a.ServiceAccount)
+	fmt.Fprintf(w, "- Runs as root: %s · Privileged: %s\n", yn(a.RunsAsRoot), yn(a.Privileged))
+	fmt.Fprintf(w, "- Ingress restricted by NetworkPolicy: %s\n", yn(a.NetworkIsolated))
+	fmt.Fprintf(w, "- **Reaches Tier Zero (cluster-admin): %s**\n\n", yn(a.ReachesTierZero))
+
+	if len(a.Items) == 0 {
+		fmt.Fprintf(w, "_No elevated actions detected for this pod's identity._\n\n")
+	} else {
+		// Group items by tactic, preserving sorted order.
+		lastTactic := ""
+		for _, it := range a.Items {
+			if it.Tactic != lastTactic {
+				fmt.Fprintf(w, "## %s\n\n", it.Tactic)
+				lastTactic = it.Tactic
+			}
+			fmt.Fprintf(w, "- **%s** — %s\n", it.Technique, it.Action)
+		}
+		fmt.Fprintln(w)
+	}
+
+	if len(a.ReachablePods) > 0 {
+		fmt.Fprintf(w, "## Lateral Movement (TA0008)\n\n")
+		fmt.Fprintf(w, "- Network-reachable pods (NetworkPolicy ingress): %s\n", strings.Join(a.ReachablePods, ", "))
+	}
+	if len(a.CoLocatedPods) > 0 {
+		if len(a.ReachablePods) == 0 {
+			fmt.Fprintf(w, "## Lateral Movement (TA0008)\n\n")
+		}
+		fmt.Fprintf(w, "- Pods co-located on an escapable node (token theft after host escape): %s\n", strings.Join(a.CoLocatedPods, ", "))
+	}
+	if len(a.ReachablePods) > 0 || len(a.CoLocatedPods) > 0 {
+		fmt.Fprintln(w)
+	}
+	fmt.Fprintln(w, "---")
+}
+
+func yn(b bool) string {
 	if b {
 		return "yes"
 	}

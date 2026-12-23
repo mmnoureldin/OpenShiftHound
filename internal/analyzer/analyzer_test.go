@@ -1460,3 +1460,42 @@ func TestPodMatrix(t *testing.T) {
 		t.Errorf("hostNetwork = %v, want [yes no]", hn.Values)
 	}
 }
+
+// TestAssessPod checks the per-pod ATT&CK assessment flags host escape for a
+// privileged pod.
+func TestAssessPod(t *testing.T) {
+	priv := Object{
+		"metadata": map[string]any{"name": "danger", "namespace": "ci"},
+		"spec": map[string]any{
+			"serviceAccountName": "default",
+			"containers": []any{map[string]any{"name": "c",
+				"securityContext": map[string]any{"privileged": true}}},
+		},
+	}
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces":      {obj("", "ci", nil)},
+		"|pods":            {priv},
+		"|serviceaccounts": {obj("ci", "default", nil)},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	a, ok := AssessPod(col, g, "ci/danger")
+	if !ok {
+		t.Fatal("pod not found")
+	}
+	if !a.Privileged {
+		t.Error("expected Privileged=true")
+	}
+	var sawEscape bool
+	for _, it := range a.Items {
+		if it.Tactic == "Privilege Escalation" && contains(it.Technique, "T1611") {
+			sawEscape = true
+		}
+	}
+	if !sawEscape {
+		t.Errorf("expected a T1611 host-escape item, got %+v", a.Items)
+	}
+}

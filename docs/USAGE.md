@@ -373,6 +373,18 @@ Rows are grouped: Identity (namespace, service account); Workload security (runs
 
 Scope it to one project by collecting with `-n <namespace>` first; the matrix then compares just that project's pods.
 
+### Per-pod compromise assessment (`report`)
+
+To answer "if this pod is compromised, what can the attacker do?", mapped to MITRE ATT&CK:
+
+```bash
+openshifthound report --pod <namespace>/<pod> ./dump
+openshifthound report --pod ci/builder ./dump -o builder.md
+openshifthound report --all ./dump -o all-pods.md       # every pod
+```
+
+The report groups enabled actions by ATT&CK tactic — Privilege Escalation (host escape T1611, RBAC escalate/bind T1098, impersonation T1134, privileged SCC T1610), Credential Access (secret read / token mint / hardcoded creds T1552/T1528, cloud creds T1552.005), Execution (deploy container T1610, exec T1609), Persistence (implant image T1525, operator/MachineConfig T1543/T1611) — and lists concrete **Lateral Movement** targets: pods reachable over the network (NetworkPolicy ingress) and pods co-located on a node this pod can escape to (token theft after host escape). It also states whether the pod's ingress is restricted by a NetworkPolicy and whether the pod **reaches Tier Zero (cluster-admin)**.
+
 ---
 
 ## 6. `scan`: offline manifest secret scan (no cluster)
