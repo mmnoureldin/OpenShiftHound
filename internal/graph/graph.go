@@ -52,8 +52,11 @@ func (g *Graph) AddNode(id, kind, displayName string, props map[string]any) *Nod
 		g.addKind(n, kind)
 	}
 	if displayName != "" {
-		// Don't clobber an existing, more specific display name.
-		if _, set := n.Properties["displayname"]; !set {
+		// Don't clobber an existing, more specific display name. BloodHound's
+		// OpenGraph uses the "name" property for the node label and for search,
+		// so set that; keep "displayname" too for tools that read it.
+		if _, set := n.Properties["name"]; !set {
+			n.Properties["name"] = displayName
 			n.Properties["displayname"] = displayName
 		}
 	}
