@@ -1500,3 +1500,36 @@ func TestAssessPod(t *testing.T) {
 		t.Errorf("expected a T1611 host-escape item, got %+v", a.Items)
 	}
 }
+
+// TestRelationshipSummaries checks that inbound/outbound summaries land on nodes.
+func TestRelationshipSummaries(t *testing.T) {
+	g := graph.New()
+	g.AddNode("sa:ci", graph.KindServiceAccount, "ci-sa", map[string]any{})
+	g.AddNode("secret:db", graph.KindSecret, "db", map[string]any{})
+	g.AddEdge("sa:ci", "secret:db", "OSHCanReadSecret", nil)
+	g.AddEdge("sa:ci", "secret:db", "OSHMountsSecret", nil)
+	b := &Builder{g: g}
+	b.relationshipSummaries()
+
+	var sa, sec *graph.Node
+	for _, n := range g.Nodes() {
+		switch n.ID {
+		case "sa:ci":
+			sa = n
+		case "secret:db":
+			sec = n
+		}
+	}
+	if sa == nil || sec == nil {
+		t.Fatal("nodes missing")
+	}
+	if sa.Properties["outbound_count"] != 2 {
+		t.Errorf("sa outbound_count = %v, want 2", sa.Properties["outbound_count"])
+	}
+	if sec.Properties["inbound_count"] != 2 {
+		t.Errorf("secret inbound_count = %v, want 2", sec.Properties["inbound_count"])
+	}
+	if s, _ := sa.Properties["outbound_access"].(string); !contains(s, "CanReadSecret") {
+		t.Errorf("sa outbound_access = %q, want CanReadSecret", s)
+	}
+}

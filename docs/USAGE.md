@@ -416,6 +416,8 @@ This is a cluster-shaped scanner (it understands Kubernetes/OpenShift objects), 
 
 ---
 
+> **Entity Panel inbound/outbound.** The AD-style clickable "Inbound/Outbound Object Control" panes are BloodHound built-ins for AD/Entra kinds and are not available to custom OpenGraph kinds. Instead, `analyze` writes each node's relationships into its properties — `outbound_access` / `outbound_count` (what this object can do) and `inbound_access` / `inbound_count` (what points at it) — visible under **Object Information** when you click any node. To navigate to the related nodes, right-click the node and choose **Expand**, or run the per-edge saved queries.
+
 ## 7. Output format
 
 ```
