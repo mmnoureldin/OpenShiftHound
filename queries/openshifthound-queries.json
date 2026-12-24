@@ -415,11 +415,6 @@
     "query": "MATCH p=(n)-[*1..5]->(t) WHERE n.name =~ '(?i).*NAME.*' AND t.system_tags CONTAINS 'admin_tier_0' RETURN p LIMIT 100"
   },
   {
-    "name": "OSH attack \u00b7 Pod -> escape to node (direct or via SCC)",
-    "description": "Entry = pod. Pod breaks out to a node, directly (privileged/hostPath) or via a privileged SCC (pod admitted, or its SA can use it). Final hop is the escape edge.",
-    "query": "MATCH p=(pod:OSHPod)-[*0..2]->(x)-[:OSHCanEscapeToNode]->(n:OSHNode) RETURN p LIMIT 300"
-  },
-  {
     "name": "OSH attack \u00b7 Pod -> escape -> co-located pods (token theft)",
     "description": "Compromised pod escapes to its node and reaches every other pod on that node (steal their SA tokens).",
     "query": "MATCH p=(pod:OSHPod)-[:OSHCanEscapeToNode]->(n:OSHNode)-[:OSHHostsPod]->(victim:OSHPod) RETURN p LIMIT 300"
@@ -493,5 +488,25 @@
     "name": "OSH attack \u00b7 SPECIFIC pod -> escape to node (edit NAME)",
     "description": "Does this pod reach a node (direct or via SCC)? Replace NAME (case-insensitive).",
     "query": "MATCH p=(pod:OSHPod)-[*0..2]->(x)-[:OSHCanEscapeToNode]->(n:OSHNode) WHERE pod.name =~ '(?i).*NAME.*' RETURN p LIMIT 100"
+  },
+  {
+    "name": "OSH attack \u00b7 Pod -> escape to node (direct, pod is privileged)",
+    "description": "Pods that are themselves privileged/hostPath/etc. and escape straight to the node.",
+    "query": "MATCH p=(pod:OSHPod)-[:OSHCanEscapeToNode]->(n:OSHNode) RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH attack \u00b7 Pod -> escape via the SCC it is admitted under",
+    "description": "Pod admitted under an SCC that allows escape (pod -> SCC -> node); the SCC is shown in the path.",
+    "query": "MATCH p=(pod:OSHPod)-[:OSHCanUseSCC]->(scc:OSHSCC)-[:OSHCanEscapeToNode]->(n:OSHNode) RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH attack \u00b7 Pod -> escape via an SCC its SA can use",
+    "description": "Pod whose service account is allowed to use an escaping SCC (pod -> SA -> SCC -> node).",
+    "query": "MATCH p=(pod:OSHPod)-[:OSHRunsAs]->(sa)-[:OSHCanUseSCC]->(scc:OSHSCC)-[:OSHCanEscapeToNode]->(n:OSHNode) RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH \u00b7 Escaping SCCs and who can use them",
+    "description": "Every SCC that allows node escape and all subjects (SA/user/group/pod) permitted to use it.",
+    "query": "MATCH p=(subject)-[:OSHCanUseSCC]->(scc:OSHSCC)-[:OSHCanEscapeToNode]->(n:OSHNode) RETURN p LIMIT 300"
   }
 ]
