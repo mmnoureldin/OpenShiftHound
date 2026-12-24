@@ -14,7 +14,6 @@ import (
 // privileged (or uses host namespaces / dangerous caps) also reaches its nodes,
 // independent of whether a pod is currently running.
 func (b *Builder) workloads() {
-	nodeNames := b.nodeNames()
 	for _, spec := range []struct{ group, resource, kind string }{
 		{"apps", "deployments", "Deployment"},
 		{"apps", "daemonsets", "DaemonSet"},
@@ -42,13 +41,10 @@ func (b *Builder) workloads() {
 			b.contains(ns, id)
 			// The controller's pods run as this SA.
 			b.g.AddEdge(id, graph.ServiceAccountID(ns, sa), graph.EdgeRunsAs, nil)
-			// A privileged template reaches the nodes its pods land on.
-			if len(reasons) > 0 {
-				via := "privileged workload template"
-				for _, n := range nodeNames {
-					b.g.AddEdge(id, graph.NodeID(n), graph.EdgeCanEscapeToNode, map[string]any{"via": via})
-				}
-			}
+			// NOTE: the escape-to-node edge is drawn per-pod in scc.go (the pod
+			// is the runtime unit an attacker compromises); we don't duplicate it
+			// onto the workload. The privileged_template property above flags the
+			// latent risk for workloads with no running pods.
 		}
 	}
 }

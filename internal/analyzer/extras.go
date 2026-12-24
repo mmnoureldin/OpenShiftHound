@@ -59,6 +59,11 @@ func (b *Builder) configMaps() {
 		}
 	}
 	for _, o := range b.col.Get("", "pods") {
+		// Skip controller-managed pods; their ConfigMap refs come from the
+		// workload template scanned below (avoids one edge per replica).
+		if k, _ := ownerRef(o); k != "" {
+			continue
+		}
 		linkRefs(namespace(o), graph.PodID(namespace(o), name(o)), o)
 	}
 	for _, spec := range []struct{ group, resource, kind string }{

@@ -69,6 +69,12 @@ func (b *Builder) imagePull() {
 	}
 
 	for _, o := range b.col.Get("", "pods") {
+		// Skip controller-managed pods; their images come from the workload
+		// template scanned below, so including them would draw PulledBy once per
+		// replica. Standalone pods are still linked.
+		if k, _ := ownerRef(o); k != "" {
+			continue
+		}
 		link(graph.PodID(namespace(o), name(o)), containerImages(o))
 	}
 	for _, spec := range []struct{ group, resource, kind string }{
