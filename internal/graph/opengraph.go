@@ -67,7 +67,7 @@ func (g *Graph) WriteOpenGraph(path string) error {
 
 	for _, n := range g.Nodes() {
 		doc.Graph.Nodes = append(doc.Graph.Nodes, ogNode{
-			ID: n.ID, Kinds: n.Kinds, Properties: n.Properties,
+			ID: n.ID, Kinds: displayKinds(n.Kinds), Properties: n.Properties,
 		})
 	}
 	for _, e := range g.Edges() {
@@ -85,4 +85,25 @@ func (g *Graph) WriteOpenGraph(path string) error {
 	}
 	// 0600: the graph reveals the cluster's weaknesses; keep it owner-only.
 	return os.WriteFile(path, append(b, '\n'), 0o600)
+}
+
+// displayKinds orders a node's kinds for OpenGraph output so the SPECIFIC kind
+// comes first and KindBase (OSHBase) comes last. BloodHound draws a node's icon
+// from its first kind; with OSHBase first, every node rendered in the Cypher
+// canvas fell back to the icon-less OSHBase. OSHBase stays present (last) so
+// "MATCH (n:OSHBase)" still selects the whole dataset.
+func displayKinds(kinds []string) []string {
+	out := make([]string, 0, len(kinds))
+	hasBase := false
+	for _, k := range kinds {
+		if k == KindBase {
+			hasBase = true
+			continue
+		}
+		out = append(out, k)
+	}
+	if hasBase {
+		out = append(out, KindBase)
+	}
+	return out
 }

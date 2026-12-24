@@ -98,3 +98,10 @@ func TestParseSAUsername(t *testing.T) {
 		t.Error("plain username should not parse as SA")
 	}
 }
+
+func TestDisplayKindsBaseLast(t *testing.T) {
+	got := displayKinds([]string{"OSHBase", "OSHPod"})
+	if len(got) != 2 || got[0] != "OSHPod" || got[1] != "OSHBase" {
+		t.Errorf("displayKinds = %v, want [OSHPod OSHBase]", got)
+	}
+}
