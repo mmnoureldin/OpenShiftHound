@@ -26,6 +26,13 @@ import (
 // embedded in container env values and command/args.
 func (b *Builder) hardcodedSecrets() {
 	for _, o := range b.col.Get("", "pods") {
+		// Skip controller-managed pods: their env/args come from the owning
+		// workload's template, which we scan below, so scanning the pods too
+		// would report the same secret once per replica. Standalone pods (no
+		// ownerReference) are still scanned here.
+		if k, _ := ownerRef(o); k != "" {
+			continue
+		}
 		ns, nm := namespace(o), name(o)
 		holderID := graph.PodID(ns, nm)
 		b.scanContainersForSecrets(o, func(field, detector, value string) {

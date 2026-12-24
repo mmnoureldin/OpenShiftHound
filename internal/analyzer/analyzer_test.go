@@ -1533,3 +1533,28 @@ func TestRelationshipSummaries(t *testing.T) {
 		t.Errorf("sa outbound_access = %q, want CanReadSecret", s)
 	}
 }
+
+// TestHardcodedDedupeOwnedPod checks a controller-managed pod is not re-scanned
+// (its finding comes from the owning workload, not each replica).
+func TestHardcodedDedupeOwnedPod(t *testing.T) {
+	ownedPod := Object{
+		"metadata": map[string]any{"name": "web-abc", "namespace": "ci",
+			"ownerReferences": []any{map[string]any{"kind": "ReplicaSet", "name": "web-5f7"}}},
+		"spec": map[string]any{"containers": []any{map[string]any{"name": "c",
+			"env": []any{map[string]any{"name": "AWS_ACCESS_KEY_ID", "value": "AKIAIOSFODNN7EXAMPLE"}}}}},
+	}
+	dir := writeCollection(t, map[string][]Object{
+		"|namespaces": {obj("", "ci", nil)},
+		"|pods":       {ownedPod},
+	})
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := Analyze(col, nil)
+	for _, e := range g.Edges() {
+		if e.Kind == graph.EdgeHasHardcodedSecret && e.Start == graph.PodID("ci", "web-abc") {
+			t.Error("controller-managed pod should not get its own hardcoded-secret finding")
+		}
+	}
+}

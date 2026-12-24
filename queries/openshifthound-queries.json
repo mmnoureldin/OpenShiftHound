@@ -426,8 +426,8 @@
   },
   {
     "name": "OSH attack \u00b7 Pod -> hardcoded secret in its spec",
-    "description": "Credential written in clear text in the pod/workload spec (env/args).",
-    "query": "MATCH p=(pod:OSHPod)-[:OSHHasHardcodedSecret]->(s) RETURN p LIMIT 300"
+    "description": "Credentials in a workload/standalone-pod spec (env/args). Holder is the controller (OSHWorkload) or a standalone OSHPod - replica pods are not re-reported.",
+    "query": "MATCH p=(w)-[:OSHHasHardcodedSecret]->(s:OSHHardcodedSecret) RETURN p LIMIT 300"
   },
   {
     "name": "OSH attack \u00b7 Pod -> SA can read secrets via API",
