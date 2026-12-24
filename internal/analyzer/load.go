@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
@@ -57,7 +58,11 @@ func Load(dir string) (*Collection, error) {
 		if r.File == "" {
 			continue
 		}
-		rf, err := readResourceFile(filepath.Join(dir, r.File))
+		// Normalise the separator: a manifest written on Windows may use '\',
+		// which is a literal character on Linux/macOS. Convert to '/' and let
+		// filepath.Join produce the right path for this OS.
+		rel := strings.ReplaceAll(r.File, "\\", "/")
+		rf, err := readResourceFile(filepath.Join(dir, rel))
 		if err != nil {
 			return nil, fmt.Errorf("reading %s: %w", r.File, err)
 		}

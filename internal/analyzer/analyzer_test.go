@@ -1560,3 +1560,28 @@ func TestHardcodedDedupeOwnedPod(t *testing.T) {
 		}
 	}
 }
+
+// TestLoadWindowsSeparator checks that a manifest written on Windows (file paths
+// with a backslash) still loads on Linux/macOS.
+func TestLoadWindowsSeparator(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "resources"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "resources", "core_pods.json"),
+		[]byte(`{"group":"","resource":"pods","items":[{"metadata":{"name":"p","namespace":"ci"}}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Note the backslash in "file", as a Windows collect would write.
+	manifest := `{"results":[{"group":"","resource":"pods","file":"resources\\core_pods.json"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	col, err := Load(dir)
+	if err != nil {
+		t.Fatalf("Load with backslash path failed: %v", err)
+	}
+	if len(col.Get("", "pods")) != 1 {
+		t.Errorf("expected 1 pod from the backslash-path manifest, got %d", len(col.Get("", "pods")))
+	}
+}

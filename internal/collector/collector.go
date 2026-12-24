@@ -167,7 +167,9 @@ func (c *Collector) collectOne(ctx context.Context, t ResolvedTarget) (res Resul
 		res.Error = err.Error()
 		return res
 	}
-	res.File = rel
+	// Store the manifest path with forward slashes so a dump made on Windows
+	// (where filepath.Join uses '\') still loads on Linux/macOS.
+	res.File = filepath.ToSlash(rel)
 
 	// A listing can fail half-way when the "continue" token expires (the
 	// server keeps a consistent snapshot only for a few minutes). Then we
