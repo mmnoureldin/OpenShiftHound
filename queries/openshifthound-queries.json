@@ -393,5 +393,25 @@
     "name": "OSH edge \u00b7 OSHCanCreateProject",
     "description": "subject can create projects (self-provisioner).",
     "query": "MATCH p=()-[:OSHCanCreateProject]->() RETURN p LIMIT 500"
+  },
+  {
+    "name": "OSH \u00b7 Node OUTBOUND by name (edit NAME)",
+    "description": "What a node can do/reach. Replace NAME with part of the object name (case-insensitive).",
+    "query": "MATCH p=(n)-[r]->(x) WHERE n.name =~ '(?i).*NAME.*' RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH \u00b7 Node INBOUND by name (edit NAME)",
+    "description": "What points at / can act on a node. Replace NAME with part of the object name (case-insensitive).",
+    "query": "MATCH p=(x)-[r]->(n) WHERE n.name =~ '(?i).*NAME.*' RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH \u00b7 Node NEIGHBORS (both ways) by name (edit NAME)",
+    "description": "All inbound and outbound relationships of a node. Replace NAME (case-insensitive).",
+    "query": "MATCH p=(n)-[r]-(x) WHERE n.name =~ '(?i).*NAME.*' RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH \u00b7 Node REACH to Tier Zero by name (edit NAME)",
+    "description": "Paths from a node to cluster-admin / Tier Zero. Replace NAME (case-insensitive).",
+    "query": "MATCH p=(n)-[*1..5]->(t) WHERE n.name =~ '(?i).*NAME.*' AND t.system_tags CONTAINS 'admin_tier_0' RETURN p LIMIT 100"
   }
 ]
