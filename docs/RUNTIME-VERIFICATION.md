@@ -1,0 +1,160 @@
+# Runtime verification (the in-pod companion to the graph)
+
+OpenShiftHound is a **static, API/manifest analyzer**: it collects over the
+Kubernetes API with client-go and reasons over *specs and RBAC/SCC rules* to map
+who could reach what. By design it never execs into a pod, so it answers
+*"where would a compromise of this pod spread?"* — the blast radius — but not
+*"is this specific pod actually breakable right now?"*.
+
+The scripts in [`../runtime/`](../runtime/) answer that second question from the
+inside. They are the **runtime verification layer**: a separate, read-only
+toolkit you run against a live cluster to confirm, on the ground, what the graph
+only predicts. They are deliberately *not* folded into the collector — exec-based
+runtime inspection is a different trust and permission model (it needs
+`pods/exec`, it runs code inside workloads, and its output is live kernel/FS/token
+state), so it stays an out-of-process companion.
+
+```
+  OpenShiftHound (static graph)        runtime/ (live verification)
+  ────────────────────────────        ───────────────────────────────
+  collect  → analyze → BloodHound      audit-runall / Invoke-PodEscapeAudit
+  "blast radius & attack paths"   ──►   pick 1 pod per posture
+                                        container-escape-audit.sh  (in pod)
+                                        openshift-cluster-audit.sh (workstation)
+                                  ◄──   "confirmed exploitable here"
+```
+
+## What each script adds that the graph cannot
+
+| Script | Runs | Answers (not derivable from manifests) |
+|---|---|---|
+| `container-escape-audit.sh` | inside a pod | effective caps vs *requested* caps, kernel CVE windows (Dirty COW/Pipe, 0185/0492/22555/0386/1086), live seccomp/LSM/userns, gid-0 writable surface (`/etc/passwd`, sudoers, `ld.so.preload`, modprobe, PATH), SUID/file-caps, runtime sockets, `release_agent`, `/proc/1/root` host reach, live SA-token RBAC |
+| `openshift-cluster-audit.sh` | your workstation (`oc login`) | the **live authorizer's** answer (`SelfSubjectAccessReview` / `can-i`) for the pod's *actual* token — catching aggregation/admission/impersonation that static RBAC resolution can miss — plus OAuth well-known recon, degraded operators, no-TLS routes, kubelet/metadata probes |
+| `audit-runall.sh` | your workstation (bash) | posture fingerprint + exec driver: collapses an N-pod namespace to its distinct **postures** and runs the in-pod audit once per posture |
+| `Invoke-PodEscapeAudit.ps1` | your workstation (**Windows PowerShell 5.1+**) | the same driver as `audit-runall.sh`, for operators with no bash/WSL |
+
+The cluster script overlaps OpenShiftHound's own RBAC/SCC/dangling-SA/Tekton
+modelling — but on a different axis: OpenShiftHound **computes** reachability
+offline; the script **asks the live API server**. Treat it as a second opinion
+that validates the graph, not a reimplementation of it.
+
+> **Authorized assessment only.** Everything here is read-only (the one exception
+> is a transient empty user namespace the escape script creates and destroys to
+> test `unshare -Ur`). `oc exec` push/run/cleanup land in the cluster audit log —
+> inform the platform team. Fetched SA tokens are **live credentials**: keep the
+> output directory private and delete the `token-*.token` files after use.
+
+---
+
+## Running across many pods — Windows PowerShell (primary path)
+
+The in-pod audit is a POSIX `sh` script, but it executes *inside the pod*, so your
+Windows shell only drives it over `oc exec`. Use the PowerShell driver.
+
+Prerequisites: `oc` logged in and on `PATH` (or drop `oc.exe` next to the script),
+PowerShell 5.1+.
+
+```powershell
+# one run per pod in a namespace (reports land in .\oc-audit-<ns>\)
+.\runtime\Invoke-PodEscapeAudit.ps1 -Namespace myproject
+
+# one run per distinct security posture (a 40-pod ns usually -> 2-5 runs)
+.\runtime\Invoke-PodEscapeAudit.ps1 -Namespace myproject -ByPosture
+
+# also grab each pod's SA token for the cluster-side pass (LIVE creds!)
+.\runtime\Invoke-PodEscapeAudit.ps1 -Namespace myproject -ByPosture -FetchTokens
+
+# plan a cluster-wide, probe-free sweep without touching a pod
+.\runtime\Invoke-PodEscapeAudit.ps1 -AllNamespaces -ByPosture -NetProbe 0 -DryRun
+```
+
+Reports are written as `oc-audit-<ns>\report-<pod>.txt`; the driver prints the
+`CRIT`/`HIGH` lines across all of them at the end. Triage one report with:
+
+```powershell
+Select-String -Path .\oc-audit-myproject\report-*.txt -Pattern '^\[(CRIT|HIGH)\]'
+```
+
+### The same thing as a hand-run loop (no driver)
+
+If you'd rather not use the script, this is the whole idea in a few lines. The
+one-time normalisation step matters: a CRLF or a UTF-8 BOM makes the pod's
+`/bin/sh` fail on line 1.
+
+```powershell
+# normalise the audit script to LF / no-BOM once
+$raw = Get-Content -Raw .\runtime\container-escape-audit.sh
+$lf  = $raw -replace "`r`n","`n" -replace "`r","`n"
+$tmp = Join-Path $env:TEMP 'cea.sh'
+[IO.File]::WriteAllText($tmp, $lf, (New-Object Text.UTF8Encoding($false)))
+
+$ns = 'myproject'
+oc get pods -n $ns -o name | ForEach-Object {
+  $pod = $_ -replace '^pod/',''
+  Write-Host "=== $pod ==="
+  # push (Start-Process gives us stdin redirection PowerShell 5.1 otherwise lacks)
+  Start-Process oc -ArgumentList @('exec','-i','-n',$ns,$pod,'--','sh','-c','cat > /tmp/.cea.sh') `
+                   -RedirectStandardInput $tmp -NoNewWindow -Wait
+  # run read-only, save report
+  oc exec -n $ns $pod -- sh -c 'NET_PROBE=1 sh /tmp/.cea.sh' 2>&1 |
+    Out-File -Encoding utf8 "report-$pod.txt"
+  # cleanup
+  oc exec -n $ns $pod -- rm -f /tmp/.cea.sh
+}
+```
+
+### One pod, manually
+
+```powershell
+$ns='myproject'; $pod='web-abc123'
+Start-Process oc -ArgumentList @('exec','-i','-n',$ns,$pod,'--','sh','-c','cat > /tmp/.cea.sh') `
+                 -RedirectStandardInput (Resolve-Path .\runtime\container-escape-audit.sh) -NoNewWindow -Wait
+oc exec -n $ns $pod -- sh -c 'sh /tmp/.cea.sh' 2>&1 | Out-File -Encoding utf8 report-$pod.txt
+oc exec -n $ns $pod -- rm -f /tmp/.cea.sh
+```
+
+---
+
+## Running across many pods — bash / Linux / macOS / WSL
+
+```sh
+# posture-deduped driver (one run per posture, fetches tokens, writes ./oc-audit-<ns>/)
+./runtime/audit-runall.sh -n myproject
+
+# plan only
+./runtime/audit-runall.sh -n myproject --dry-run
+
+# single pod, by hand
+oc exec -i -n myproject web-abc123 -- sh -c 'cat > /tmp/.cea.sh' < runtime/container-escape-audit.sh
+oc exec    -n myproject web-abc123 -- sh -c 'sh /tmp/.cea.sh' > report-web-abc123.txt 2>&1
+oc exec    -n myproject web-abc123 -- rm -f /tmp/.cea.sh
+```
+
+## The cluster-side pass
+
+After the in-pod reports, run the workstation audit per identity. It needs a
+POSIX shell (Linux/macOS/WSL/Git Bash on Windows); `jq` and `curl` are optional.
+
+```sh
+# with the token the driver fetched
+./runtime/openshift-cluster-audit.sh -n myproject -p web-abc123 -t oc-audit-myproject/token-web-abc123.token
+
+# louder, admin-level sweeps
+./runtime/openshift-cluster-audit.sh -n myproject --loud    # wildcard-SA sweep
+./runtime/openshift-cluster-audit.sh -n myproject --admin   # dangling SA references
+```
+
+---
+
+## Feeding results back into the graph
+
+A confirmed-exploitable pod is worth marking on the OpenGraph. The intended loop:
+
+1. `openshifthound collect` → `analyze` → ingest into BloodHound (the predicted paths).
+2. Pick representatives per posture (the driver does this) and run the in-pod audit.
+3. For each pod the audit rates `CRIT`, treat the corresponding `OSHPod` node as
+   *verified* rather than *theoretical*.
+
+A planned `--import-runtime-report` flag (see `ROADMAP.md`) will parse these
+`report-*.txt` files and set a `runtime_verified` property on the matching nodes,
+so a Cypher query can separate confirmed escapes from modelled ones.

@@ -108,8 +108,13 @@ These need a real cluster or a running BloodHound instance, so they can't be com
 - [ ] Upload analyzer output to BloodHound CE and confirm it ingests (once Phase 1 lands)
 - [ ] Screenshots for the documentation (Phase 5)
 
+## Runtime verification companion (done)
+
+- [x] `runtime/` read-only toolkit that confirms, live, what the static graph predicts: `container-escape-audit.sh` (in-pod caps/kernel-CVE/userns/gid-0-writable/token-RBAC), `openshift-cluster-audit.sh` (live-authorizer SSAR cross-check from the workstation), `audit-runall.sh` (posture fingerprint + exec driver), and `Invoke-PodEscapeAudit.ps1` (the same driver for Windows PowerShell 5.1+). See [RUNTIME-VERIFICATION.md](RUNTIME-VERIFICATION.md). Positioned as an out-of-process companion, not folded into the collector: exec-based runtime inspection is a different trust/permission model (needs `pods/exec`, runs code in workloads).
+
 ## Later
 
+- [ ] `analyze --import-runtime-report <dir>`: parse `runtime/` `report-*.txt` and set a `runtime_verified` property on matching `OSHPod` nodes, so Cypher can separate confirmed escapes from modelled ones
 - Offline import of `oc get -o json` dumps
 - Joined graphs with Azure, AWS and GitHub collectors
 - Multi-cluster (ACM)

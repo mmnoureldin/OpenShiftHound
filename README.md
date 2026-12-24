@@ -28,6 +28,7 @@ OpenShiftHound reads an OpenShift cluster's identities, permissions and workload
 | [Roadmap](docs/ROADMAP.md) | Current status and planned phases |
 | [Edges & `oc` verification](docs/EDGES.md) | Every edge/finding, what it means, and the `oc` command to verify it |
 | [ATT&CK mapping](docs/ATTACK-MAPPING.md) | Edges mapped to MITRE ATT&CK and severity |
+| [Runtime verification](docs/RUNTIME-VERIFICATION.md) | The `runtime/` in-pod companion scripts that confirm live what the graph predicts (incl. a Windows PowerShell driver to run across pods) |
 | [Contributing](CONTRIBUTING.md) | Layout, dev loop, how to add an edge |
 
 ## Quick start
