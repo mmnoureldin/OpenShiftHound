@@ -916,7 +916,9 @@ func TestWorkloadsNetworkBlastRadius(t *testing.T) {
 		have[edgeKey(e.Start, e.End, e.Kind)] = true
 	}
 
-	// Workload node + RunsAs + privileged template -> node escape.
+	// Workload node + RunsAs + privileged_template property. Escape-to-node is
+	// drawn per-pod (scc.go), not duplicated onto the workload; the property
+	// flags the latent risk for workloads with no running pods.
 	wid := graph.WorkloadID("open", "Deployment", "web")
 	if props[wid]["privileged_template"] != true || props[wid]["serviceaccount"] != "runner" {
 		t.Errorf("workload node wrong: %+v", props[wid])
@@ -924,8 +926,8 @@ func TestWorkloadsNetworkBlastRadius(t *testing.T) {
 	if !have[edgeKey(wid, graph.ServiceAccountID("open", "runner"), graph.EdgeRunsAs)] {
 		t.Error("workload should RunsAs its service account")
 	}
-	if !have[edgeKey(wid, graph.NodeID("node-a"), graph.EdgeCanEscapeToNode)] {
-		t.Error("privileged workload template should reach the node")
+	if have[edgeKey(wid, graph.NodeID("node-a"), graph.EdgeCanEscapeToNode)] {
+		t.Error("workload should NOT carry a duplicate escape-to-node edge")
 	}
 	// Network posture.
 	if props[graph.NamespaceID("isolated")]["default_deny_ingress"] != true {
