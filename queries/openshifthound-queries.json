@@ -413,5 +413,45 @@
     "name": "OSH \u00b7 Node REACH to Tier Zero by name (edit NAME)",
     "description": "Paths from a node to cluster-admin / Tier Zero. Replace NAME (case-insensitive).",
     "query": "MATCH p=(n)-[*1..5]->(t) WHERE n.name =~ '(?i).*NAME.*' AND t.system_tags CONTAINS 'admin_tier_0' RETURN p LIMIT 100"
+  },
+  {
+    "name": "OSH attack \u00b7 Pod -> escape to node (direct or via SCC)",
+    "description": "Entry point = pod. Any pod that can break out to a node, directly or by using a privileged SCC.",
+    "query": "MATCH p=(pod:OSHPod)-[*1..3]->(n:OSHNode) WHERE any(r IN relationships(p) WHERE type(r) = 'OSHCanEscapeToNode') RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH attack \u00b7 Pod -> escape -> co-located pods (lateral/token theft)",
+    "description": "A compromised pod escapes to its node and reaches every other pod on that node (steal their SA tokens).",
+    "query": "MATCH p=(pod:OSHPod)-[:OSHCanEscapeToNode]->(n:OSHNode)-[:OSHHostsPod]->(victim:OSHPod) RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH attack \u00b7 Pod -> reaches Tier Zero (cluster-admin)",
+    "description": "Entry point = pod. Pods with any path to a Tier Zero target.",
+    "query": "MATCH p=(pod:OSHPod)-[*1..5]->(t) WHERE t.system_tags CONTAINS 'admin_tier_0' RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH attack \u00b7 Pod -> can read secrets (via its SA)",
+    "description": "Entry point = pod. Pods whose service account can read secrets via the API.",
+    "query": "MATCH p=(pod:OSHPod)-[:OSHRunsAs]->(sa)-[:OSHCanReadSecret]->(s) RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH attack \u00b7 Pod -> can exec into pods (via its SA)",
+    "description": "Entry point = pod. Pods whose service account can exec into other pods.",
+    "query": "MATCH p=(pod:OSHPod)-[:OSHRunsAs]->(sa)-[:OSHCanExec]->(x) RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH attack \u00b7 Pod -> escalate/bind/impersonate (via its SA)",
+    "description": "Entry point = pod. Pods whose SA can escalate privileges, modify bindings, or impersonate.",
+    "query": "MATCH p=(pod:OSHPod)-[:OSHRunsAs]->(sa)-[r:OSHCanEscalate|OSHCanBind|OSHCanImpersonate]->(x) RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH attack \u00b7 SPECIFIC pod -> escape to node (edit NAME)",
+    "description": "Does this pod reach a node (direct or via SCC)? Replace NAME (case-insensitive).",
+    "query": "MATCH p=(pod:OSHPod)-[*1..3]->(n:OSHNode) WHERE pod.name =~ '(?i).*NAME.*' AND any(r IN relationships(p) WHERE type(r) = 'OSHCanEscapeToNode') RETURN p LIMIT 100"
+  },
+  {
+    "name": "OSH attack \u00b7 SPECIFIC pod blast radius (edit NAME)",
+    "description": "Everything a specific pod can reach, up to 4 hops. Replace NAME (case-insensitive).",
+    "query": "MATCH p=(pod:OSHPod)-[*1..4]->(x) WHERE pod.name =~ '(?i).*NAME.*' RETURN p LIMIT 300"
   }
 ]
