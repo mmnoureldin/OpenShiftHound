@@ -417,7 +417,7 @@
   {
     "name": "OSH attack \u00b7 Pod -> escape to node (direct or via SCC)",
     "description": "Entry point = pod. Any pod that can break out to a node, directly or by using a privileged SCC.",
-    "query": "MATCH p=(pod:OSHPod)-[*1..3]->(n:OSHNode) WHERE any(r IN relationships(p) WHERE type(r) = 'OSHCanEscapeToNode') RETURN p LIMIT 300"
+    "query": "MATCH p=(pod:OSHPod)-[*0..1]->(x)-[:OSHCanEscapeToNode]->(n:OSHNode) RETURN p LIMIT 300"
   },
   {
     "name": "OSH attack \u00b7 Pod -> escape -> co-located pods (lateral/token theft)",
@@ -447,11 +447,21 @@
   {
     "name": "OSH attack \u00b7 SPECIFIC pod -> escape to node (edit NAME)",
     "description": "Does this pod reach a node (direct or via SCC)? Replace NAME (case-insensitive).",
-    "query": "MATCH p=(pod:OSHPod)-[*1..3]->(n:OSHNode) WHERE pod.name =~ '(?i).*NAME.*' AND any(r IN relationships(p) WHERE type(r) = 'OSHCanEscapeToNode') RETURN p LIMIT 100"
+    "query": "MATCH p=(pod:OSHPod)-[*0..1]->(x)-[:OSHCanEscapeToNode]->(n:OSHNode) WHERE pod.name =~ '(?i).*NAME.*' RETURN p LIMIT 100"
   },
   {
     "name": "OSH attack \u00b7 SPECIFIC pod blast radius (edit NAME)",
     "description": "Everything a specific pod can reach, up to 4 hops. Replace NAME (case-insensitive).",
     "query": "MATCH p=(pod:OSHPod)-[*1..4]->(x) WHERE pod.name =~ '(?i).*NAME.*' RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH attack \u00b7 Pod -> escape to node (direct only)",
+    "description": "Pods already able to break out to a node (privileged/hostPath/etc.). No list predicates; works on all CE versions.",
+    "query": "MATCH p=(pod:OSHPod)-[:OSHCanEscapeToNode]->(:OSHNode) RETURN p LIMIT 300"
+  },
+  {
+    "name": "OSH attack \u00b7 Pod -> escape to node (via a privileged SCC)",
+    "description": "Pods admitted under an SCC that allows escape (pod -> SCC -> node).",
+    "query": "MATCH p=(pod:OSHPod)-[:OSHCanUseSCC]->(:OSHSCC)-[:OSHCanEscapeToNode]->(:OSHNode) RETURN p LIMIT 300"
   }
 ]
