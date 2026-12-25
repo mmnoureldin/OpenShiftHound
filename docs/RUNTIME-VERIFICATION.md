@@ -28,10 +28,10 @@ state), so it stays an out-of-process companion.
 
 | Script | Runs | Answers (not derivable from manifests) |
 |---|---|---|
-| `container-escape-audit.sh` | inside a pod | effective caps vs *requested* caps, kernel CVE windows (Dirty COW/Pipe, 0185/0492/22555/0386/1086), live seccomp/LSM/userns, gid-0 writable surface (`/etc/passwd`, sudoers, `ld.so.preload`, modprobe, PATH), SUID/file-caps, runtime sockets, `release_agent`, `/proc/1/root` host reach, live SA-token RBAC |
-| `openshift-cluster-audit.sh` | your workstation (`oc login`) | the **live authorizer's** answer (`SelfSubjectAccessReview` / `can-i`) for the pod's *actual* token — catching aggregation/admission/impersonation that static RBAC resolution can miss — plus OAuth well-known recon, degraded operators, no-TLS routes, kubelet/metadata probes |
-| `audit-runall.sh` | your workstation (bash) | posture fingerprint + exec driver: collapses an N-pod namespace to its distinct **postures** and runs the in-pod audit once per posture |
-| `Invoke-PodEscapeAudit.ps1` | your workstation (**Windows PowerShell 5.1+**) | the same driver as `audit-runall.sh`, for operators with no bash/WSL |
+| `container-escape-audit.sh` (v1.4) | inside a pod | effective **+ ambient/inheritable** caps vs *requested* caps, kernel CVE windows (Dirty COW/Pipe, 0185/0492/22555/0386/1086) **+ runtime CVEs (runc 5736, 21626 Leaky Vessels), PwnKit, Looney Tunables, GameOver(lay)**, live seccomp/LSM/userns, gid-0 writable surface (`/etc/passwd`, sudoers, `ld.so.preload`, modprobe, PATH), SUID/file-caps, runtime sockets, `release_agent`, `/proc/1/root` host reach, **co-tenant `/proc/*/environ`**, live SA-token RBAC, **on-disk credential loot (kubeconfig, cloud/docker/ssh/git creds, mounted configmaps — masked)** |
+| `openshift-cluster-audit.sh` (v1.2) | your workstation (`oc login`) | the **live authorizer's** answer (`SelfSubjectAccessReview` / `can-i`) for the pod's *actual* token — catching aggregation/admission/impersonation that static RBAC resolution can miss — plus OAuth well-known recon, degraded operators, no-TLS routes, kubelet/metadata probes, **broad/implicit-group bindings (self-provisioner, `system:authenticated[:oauth]`), CSR approve/sign + `oauthaccesstokens` theft, namespace PSA enforce labels, NodePort/LoadBalancer services, fail-open admission webhooks** |
+| `audit-runall.sh` (v1.1) | your workstation (bash) | posture fingerprint + exec driver: collapses an N-pod namespace to its distinct **postures** and runs the in-pod audit once per posture — **auditing every container and flagging distroless/scratch containers** with the `kubectl debug` fallback |
+| `Invoke-PodEscapeAudit.ps1` | your workstation (**Windows PowerShell 5.1+**) | the same driver as `audit-runall.sh` (multi-container + distroless-aware), for operators with no bash/WSL |
 
 The cluster script overlaps OpenShiftHound's own RBAC/SCC/dangling-SA/Tekton
 modelling — but on a different axis: OpenShiftHound **computes** reachability
@@ -129,6 +129,21 @@ oc exec -i -n myproject web-abc123 -- sh -c 'cat > /tmp/.cea.sh' < runtime/conta
 oc exec    -n myproject web-abc123 -- sh -c 'sh /tmp/.cea.sh' > report-web-abc123.txt 2>&1
 oc exec    -n myproject web-abc123 -- rm -f /tmp/.cea.sh
 ```
+
+## Distroless / scratch containers (no shell)
+
+Some images ship no `/bin/sh` (distroless, `scratch`, many Go/Rust static builds).
+Both drivers detect this and skip the container rather than failing silently — the
+in-pod script can't run where there's no shell. Audit those with an **ephemeral
+debug container** that shares the target's namespaces:
+
+```sh
+kubectl debug -n <ns> <pod> -it --image=busybox:latest --target=<container> -- sh
+# then paste or transfer runtime/container-escape-audit.sh into the debug shell and run it
+```
+
+The debug container joins the target's PID/network and (with `--target`) its process
+namespace, so the audit sees the same caps, mounts, and SA token.
 
 ## The cluster-side pass
 

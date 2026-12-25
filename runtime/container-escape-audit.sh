@@ -1,6 +1,12 @@
 #!/bin/sh
 # =============================================================================
-# container-escape-audit.sh v1.3 — read-only container escape / privesc audit
+# container-escape-audit.sh v1.4 — read-only container escape / privesc audit
+# v1.4 additions: section Q on-disk credential loot (kubeconfig, cloud/docker/ssh/
+#   git creds, mounted configmaps — values MASKED, never printed); container-
+#   runtime CVE awareness (runc CVE-2019-5736, CVE-2024-21626 "Leaky Vessels");
+#   PwnKit (CVE-2021-4034 pkexec); Looney Tunables (CVE-2023-4911 glibc);
+#   GameOver(lay) (CVE-2023-2640/32629); ambient/inheritable capability verdicts;
+#   co-tenant /proc/*/environ scan; widened Dirty Pipe window (5.16.0-5.16.10).
 # v1.3 additions: /proc/1/root host-filesystem probe (dev:inode comparison vs /,
 #   cap-aware severity — from the asfaleia-tech OpenShift pentest guide), and
 #   pairing with openshift-cluster-audit.sh (workstation-side companion script).
@@ -167,6 +173,19 @@ for b in 21 16 17 2 1; do
     med "cap#$b present in bounding set but not effective: a SUID-root exec (if any survive NoNewPrivs) would grant it"
   fi
 done
+# ambient (CapAmb) and inheritable (CapInh) sets: ambient caps are the subtle one
+# because they survive execve into ANY binary WITHOUT needing SUID or file-caps —
+# a plain shell keeps them. section A printed the raw lines; decode + judge here.
+AMB_HEX=$(get_cap CapAmb); INH_HEX=$(get_cap CapInh)
+AMB=$(hex2dec "${AMB_HEX:-0}"); INH=$(hex2dec "${INH_HEX:-0}")
+say "CapInh: 0x${INH_HEX:-0} ->$(decode "$INH")"
+say "CapAmb: 0x${AMB_HEX:-0} ->$(decode "$AMB")"
+if [ "$AMB" != "0" ]; then
+  for b in 21 7 6 1 2 16 17 19; do
+    has_bit "$AMB" "$b" && high "ambient capability cap#$b set: survives execve into any binary (no SUID/file-cap needed) — every process you spawn keeps it"
+  done
+  med "non-empty ambient capability set (CapAmb=0x$AMB_HEX): unusual for a hardened pod; treat these as always-on caps"
+fi
 [ "$EFF" = "0" ] && say "no effective capabilities — matches a restricted/hardened runtime profile"
 
 # ---------------------------------------------------------------- C. userns
@@ -248,10 +267,11 @@ if [ $# -ge 3 ] && isnum "$1" && isnum "$2" && isnum "$3"; then
   [ "$DC" = "yes" ] && med "kernel in Dirty COW window (CVE-2016-5195): write read-only files as unpriv user -> container root (verify distro backport)"
   # Dirty Pipe (CVE-2022-0847) — overwrite ANY readable file, even ro /etc/passwd
   DP=no
-  if [ "$MAJ" -eq 5 ] && [ "$MIN" -ge 8 ] && [ "$MIN" -le 15 ]; then
+  if [ "$MAJ" -eq 5 ] && [ "$MIN" -ge 8 ] && [ "$MIN" -le 16 ]; then
     DP=yes
     { [ "$MIN" -eq 10 ] && [ "$PAT" -ge 102 ]; } && DP=no
     { [ "$MIN" -eq 15 ] && [ "$PAT" -ge 25 ]; } && DP=no
+    { [ "$MIN" -eq 16 ] && [ "$PAT" -ge 11 ]; } && DP=no
   fi
   [ "$DP" = "yes" ] && high "kernel in Dirty Pipe window (CVE-2022-0847): overwrite any readable file (ro /etc/passwd included) -> root (verify distro backport)"
   # version-window CVEs, cross-referenced with prerequisites
@@ -264,7 +284,12 @@ if [ $# -ge 3 ] && isnum "$1" && isnum "$2" && isnum "$3"; then
     && med "kernel window for CVE-2021-22555 (netfilter) — needs CAP_NET_ADMIN or userns"
   [ "$MAJ" -lt 6 ] && med "kernel window for CVE-2023-0386 (overlayfs copy_up) — needs userns + /dev/fuse"
   [ "$MAJ" -lt 6 ] && med "kernel window for CVE-2024-1086 (nf_tables UAF) — needs userns (+NET_ADMIN inside it)"
+  # GameOver(lay): Ubuntu-kernel overlayfs unprivileged local root
+  case "$(uname -v 2>/dev/null)" in
+    *Ubuntu*) med "Ubuntu kernel detected: check GameOver(lay) CVE-2023-2640 / CVE-2023-32629 (overlayfs) — unprivileged local root on unpatched Ubuntu kernels" ;;
+  esac
   note "version matching is best-effort: vendor backports (RHEL/Ubuntu) patch without version bumps — check the package changelog; 0-days are never covered by any table"
+  note "container-runtime escape CVEs are NOT kernel-version gated — verify runc/crun version on the NODE: CVE-2019-5736 (runc <=1.0-rc6, /proc/self/exe overwrite -> host runc replaced) and CVE-2024-21626 ('Leaky Vessels', runc <=1.1.11, fd/cwd leak -> host filesystem). A detectable signal for the latter is checked in section F."
 else
   note "could not parse kernel version; skip CVE window check"
 fi
@@ -334,6 +359,13 @@ fi
 [ -e /dev/fuse ] && med "/dev/fuse present: enables fuse-based exploit chains (CVE-2023-0386 needs userns too)"
 [ -e /.dockerenv ] && say "runtime marker: /.dockerenv (docker/containerd)"
 [ -e /run/.containerenv ] && say "runtime marker: /run/.containerenv (podman)"
+# Leaky Vessels (CVE-2024-21626) detectable signal: runc with the fd/cwd leak
+# leaves the process working directory resolving through /proc/<pid>/fd/<n>, which
+# can point at the HOST filesystem. A cwd that resolves via /proc fd is the tell.
+CWDLINK=$(readlink /proc/self/cwd 2>/dev/null)
+case "$CWDLINK" in
+  /proc/*/fd/*|*/fd/[0-9]*) high "working directory resolves via /proc fd ($CWDLINK): matches the CVE-2024-21626 'Leaky Vessels' fd-leak pattern -> possible host-filesystem reach; confirm runc <=1.1.11 on the node" ;;
+esac
 
 # ---------------------------------------------------------------- G. sockets
 hdr "G. RUNTIME / MANAGEMENT SOCKETS"
@@ -376,6 +408,20 @@ if [ -r /proc/1/environ ]; then
   else
     say "/proc/1/environ readable (PID1 is this container's own init)"
   fi
+fi
+# co-tenant process environ: when the PID namespace is SHARED, other processes'
+# environments (secrets passed as env vars) may be readable. Count readable ones
+# other than our own and PID1; a positive count is cross-workload secret exposure.
+if [ -r /proc/1/ns/pid ] && [ -r /proc/self/ns/pid ] && \
+   [ "$(readlink /proc/1/ns/pid)" = "$(readlink /proc/self/ns/pid)" ]; then
+  OE=0
+  for pe in /proc/[0-9]*/environ; do
+    case "$pe" in /proc/1/environ) continue;; esac
+    [ "$pe" = "/proc/$$/environ" ] && continue
+    [ -r "$pe" ] || continue
+    head -c 1 "$pe" >/dev/null 2>&1 && OE=$((OE+1))
+  done
+  [ "$OE" -gt 0 ] && high "$OE co-tenant process environ(s) readable (shared PID ns): other workloads' env secrets exposed — grep /proc/*/environ for TOKEN/SECRET/PASSWORD/_KEY"
 fi
 # /proc/1/root probe: PID1's filesystem root vs ours. Only a finding when they
 # DIFFER (own-pidns containers share it trivially). Reads stay DAC-gated unless
@@ -420,6 +466,8 @@ if [ "$FINDAVAIL" -eq 1 ]; then
         EFFSUID=$((EFFSUID+1))
         case "$GTFO" in *" $bn "*) crit "suid GTFOBin-class binary: $b (shell/file escape -> euid 0)";; esac
         case "$bn" in python*|perl*|ruby*|php*|lua*|node*) crit "suid interpreter: $b (direct code exec as euid 0)";; esac
+        case "$bn" in pkexec) crit "suid pkexec present: PwnKit (CVE-2021-4034) gives local root if polkit is unpatched — independent of the GTFOBins technique";; esac
+        case "$bn" in mount|umount|su|chsh|chfn|newgrp|gpasswd|pppd|at|ntfs-3g) high "suid $bn: known privesc/GTFO candidate — check its version against known CVEs";; esac
       done
       if [ "$EFFSUID" -gt 0 ]; then
         high "($EFFSUID) SUID binaries on suid-EFFECTIVE mounts: exec grants euid 0 (= HOST uid 0 here, no userns) — check each against GTFOBins"
@@ -433,6 +481,19 @@ if [ "$FINDAVAIL" -eq 1 ]; then
   SGIDS=$(eval "find / $FD $PRUNE -prune -o -type f -perm -2000 ! -perm -4000 -print 2>/dev/null" | head -20)
   [ -n "$SGIDS" ] && printf '%s\n' "$SGIDS" | sed 's/^/  sgid: /' | sed 's/^/ /'
   [ -z "$SGIDS" ] || low "SGID binaries exist: mostly harmless for gid 0 (you are already group 0)"
+  # Looney Tunables (CVE-2023-4911): glibc GLIBC_TUNABLES overflow -> local root.
+  # Needs glibc 2.34-2.38 AND a SUID binary to exec, and only bites if SUID elevates.
+  if [ "$NNP" != "1" ] && [ -n "$SUIDS" ]; then
+    GLV=$(ldd --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)
+    if [ -n "$GLV" ]; then
+      GLMAJ=${GLV%%.*}; GLMIN=${GLV#*.}
+      if isnum "$GLMAJ" && isnum "$GLMIN" && [ "$GLMAJ" -eq 2 ] && [ "$GLMIN" -ge 34 ] && [ "$GLMIN" -le 38 ]; then
+        high "glibc $GLV in Looney Tunables window (CVE-2023-4911) AND SUID binaries exist: GLIBC_TUNABLES local-root (verify distro backport)"
+      else
+        say "glibc $GLV (outside the CVE-2023-4911 2.34-2.38 window)"
+      fi
+    fi
+  fi
 else
   note "find not available: SUID/SGID scan skipped"
 fi
@@ -766,6 +827,62 @@ if [ -r "$SA/token" ] && have curl && [ -n "$KUBERNETES_SERVICE_HOST" ] && [ -n 
   fi
 else
   note "OpenShift privesc matrix skipped (no SA token / curl / API host / namespace)"
+fi
+
+# ---------------------------------------------------------------- Q. on-disk creds
+# The escape sections above answer "can I break out / become root". This one
+# answers "what can I steal to move laterally" — the most common real-world payoff.
+# Everything here is read-only and values are MASKED (recognisable, not usable),
+# matching the project rule: never print a raw secret value.
+hdr "Q. ON-DISK CREDENTIAL LOOT (read-only; values MASKED, never printed)"
+HM=${HOME:-/root}
+# mask: reveal only enough to recognise a hit (first 3 + last 1 chars + length).
+mask() {
+  m=$1; n=${#m}
+  if [ "$n" -le 6 ]; then printf '******'
+  else printf '%s…%s(len %s)' "$(printf '%s' "$m" | cut -c1-3)" "$(printf '%s' "$m" | cut -c"$n")" "$n"
+  fi
+}
+# 1) credential FILES in home dirs and well-known locations (report path, not body)
+CREDFILES="$HM/.kube/config /root/.kube/config $HM/.aws/credentials /root/.aws/credentials $HM/.aws/config $HM/.docker/config.json /root/.docker/config.json $HM/.dockercfg $HM/.netrc /root/.netrc $HM/.git-credentials /root/.git-credentials $HM/.config/gcloud/application_default_credentials.json /root/.config/gcloud/application_default_credentials.json $HM/.config/gcloud/credentials.db $HM/.azure/accessTokens.json $HM/.oci/config $HM/.npmrc $HM/.pypirc"
+for f in $CREDFILES; do
+  [ -f "$f" ] && [ -r "$f" ] && high "credential file readable: $f (mode $(modeo "$f" 2>/dev/null)) — copy-and-pivot material"
+done
+# SSH private keys (skip .pub)
+for f in "$HM"/.ssh/id_* /root/.ssh/id_* /etc/ssh/ssh_host_*_key; do
+  [ -f "$f" ] || continue
+  case "$f" in *.pub) continue;; esac
+  [ -r "$f" ] && high "private key readable: $f"
+done
+# 2) projected SA tokens beyond the default path (audience-bound; often privileged)
+if [ -d /var/run/secrets ] && [ "$FINDAVAIL" -eq 1 ]; then
+  for t in $(find /var/run/secrets -maxdepth 4 -type f -name token 2>/dev/null); do
+    case "$t" in
+      */kubernetes.io/serviceaccount/token) say "default SA token present: $t (expected)" ;;
+      *) high "extra projected token: $t — audience-bound token, frequently more privileged than the pod's own SA" ;;
+    esac
+  done
+fi
+# 3) content scan of config/env files for secret-looking values (MASKED preview)
+PAT='AKIA|ASIA|BEGIN [A-Z ]*PRIVATE KEY|ghp_|gho_|github_pat_|xox[baprs]-|AIza|eyJ[A-Za-z0-9_-]{10}|password|passwd|secret|token|api[_-]?key|client[_-]?secret'
+SCANDIRS="/etc /config /app /opt /srv /var/run/configmaps $HM"
+if [ "$FINDAVAIL" -eq 1 ]; then
+  CFGF=$(find $SCANDIRS -maxdepth 4 -type f \( -name '*.env' -o -name '*.properties' -o -name '*.conf' -o -name '*.cfg' -o -name '*.ini' -o -name '*.yaml' -o -name '*.yml' -o -name '*.json' -o -name '*.toml' \) 2>/dev/null | head -200)
+  HITS=0
+  for cf in $CFGF; do
+    [ -r "$cf" ] || continue
+    if grep -aEiq "$PAT" "$cf" 2>/dev/null; then
+      HITS=$((HITS+1))
+      grep -aEin "$PAT" "$cf" 2>/dev/null | head -3 | while IFS= read -r ln; do
+        key=$(printf '%s' "$ln" | sed -E 's/^[0-9]+:[[:space:]]*//; s/[[:space:]]*[:=].*$//' | cut -c1-40)
+        val=$(printf '%s' "$ln" | sed -E 's/^[0-9]+:[^:=]*[:=][[:space:]"'\'']*//' | cut -c1-80)
+        printf '  [HIGH] hardcoded secret candidate: %s : %s = %s\n' "$cf" "$key" "$(mask "$val")"
+      done
+    fi
+  done
+  if [ "$HITS" -gt 0 ]; then H=$((H+HITS)); say "$HITS config file(s) held secret-looking values (masked above) — rotate anything real"; else say "no secret-looking values in scanned config files"; fi
+else
+  note "find unavailable: config-file credential scan skipped"
 fi
 
 # ---------------------------------------------------------------- O. verdict

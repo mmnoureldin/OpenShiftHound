@@ -1,7 +1,11 @@
 #!/bin/sh
 # =============================================================================
-# audit-runall.sh v1.0 — run the in-container audit ONCE PER SECURITY POSTURE,
+# audit-runall.sh v1.1 — run the in-container audit ONCE PER SECURITY POSTURE,
 # not once per pod.
+# v1.1: audits EVERY container in a representative (a sidecar can differ from the
+#   app container), and detects distroless/scratch containers (no /bin/sh) — those
+#   are reported with the kubectl-debug ephemeral-container fallback instead of
+#   being silently skipped. SA token is fetched once per pod.
 #
 # PAIRING: workstation fingerprint -> representative pods -> push
 # container-escape-audit.sh v1.3 into each representative via `oc exec` stdin
@@ -105,46 +109,66 @@ cp "$AUDIT_SCRIPT" "$OUTDIR/$(basename "$AUDIT_SCRIPT")" 2>/dev/null \
 
 # ---- execute per representative --------------------------------------------
 hdr "2. EXECUTION — $PLAN representative pod(s)"
-OK=0; FAIL=0; IDX=0
+OK=0; FAIL=0; SKIP=0; IDX=0
 while IFS='|' read -r rep key cnt; do
   IDX=$((IDX+1))
   hdr "posture $IDX/$PLAN: pod $rep ($cnt pod(s) share this posture)"
-  say "pushing script to /tmp/.cea-audit.sh ..."
-  if ! oc exec -i -n "$NS" "$rep" -- sh -c 'cat > /tmp/.cea-audit.sh' < "$AUDIT_SCRIPT" >/dev/null 2>&1; then
-    note "push FAILED on $rep (exec RBAC / runtime restrictions) — recorded, continuing"
-    FAIL=$((FAIL+1)); continue
-  fi
-  RPT="$OUTDIR/report-$rep.txt"
-  say "running audit (read-only; this can take up to a minute — find / scan)..."
-  if oc exec -n "$NS" "$rep" -- sh -c "NET_PROBE=$NET_PROBE sh /tmp/.cea-audit.sh" > "$RPT" 2>&1; then
-    OK=$((OK+1))
-  else
-    note "script exited nonzero on $rep — partial report kept"
-    OK=$((OK+1))
-  fi
-  CR=$(grep -c '^\[CRIT\]' "$RPT" 2>/dev/null); HI=$(grep -c '^\[HIGH\]' "$RPT" 2>/dev/null); ME=$(grep -c '^\[MED \]' "$RPT" 2>/dev/null)
-  say "report: $RPT  (CRIT=${CR:-0} HIGH=${HI:-0} MED=${ME:-0})"
-  if [ "$FETCHTOK" -eq 1 ]; then
-    TK="$OUTDIR/token-$rep.token"
-    if oc exec -n "$NS" "$rep" -- cat /var/run/secrets/kubernetes.io/serviceaccount/token > "$TK" 2>/dev/null && [ -s "$TK" ]; then
-      chmod 600 "$TK" 2>/dev/null
-      say "SA token saved: $TK (mode 600 — LIVE credential, delete after the cluster pass)"
-    else
-      note "token not readable on $rep"; rm -f "$TK"
+  # Audit EVERY container: a sidecar can carry different caps/image than the app.
+  CTRS=$(oc get pod "$rep" -n "$NS" -o jsonpath='{range .spec.containers[*]}{.name}{"\n"}{end}' 2>/dev/null)
+  [ -z "$CTRS" ] && CTRS=$(oc get pod "$rep" -n "$NS" -o jsonpath='{.spec.containers[0].name}' 2>/dev/null)
+  NC=$(printf '%s\n' "$CTRS" | grep -c .)
+  [ "$NC" -gt 1 ] && say "pod has $NC containers — auditing each"
+  TOKDONE=0
+  for CTR in $CTRS; do
+    [ -n "$CTR" ] || continue
+    LBL="$rep"; [ "$NC" -gt 1 ] && LBL="$rep-$CTR"
+    # distroless/scratch: no /bin/sh -> we cannot push or run a shell script.
+    if ! oc exec -n "$NS" "$rep" -c "$CTR" -- sh -c 'exit 0' >/dev/null 2>&1; then
+      note "container '$CTR' on $rep has no usable /bin/sh (distroless/scratch) — SKIPPED"
+      say "  audit it with an ephemeral debug container that shares its namespaces:"
+      say "    kubectl debug -n $NS $rep -it --image=busybox:latest --target=$CTR -- sh"
+      say "    (then paste/transfer container-escape-audit.sh into the debug shell and run it)"
+      SKIP=$((SKIP+1)); continue
     fi
-  fi
-  if oc exec -n "$NS" "$rep" -- rm -f /tmp/.cea-audit.sh >/dev/null 2>&1; then
-    say "cleanup: /tmp/.cea-audit.sh removed from $rep"
-  else
-    note "cleanup exec failed on $rep — remove /tmp/.cea-audit.sh manually"
-  fi
+    say "pushing script to /tmp/.cea-audit.sh (container $CTR) ..."
+    if ! oc exec -i -n "$NS" "$rep" -c "$CTR" -- sh -c 'cat > /tmp/.cea-audit.sh' < "$AUDIT_SCRIPT" >/dev/null 2>&1; then
+      note "push FAILED on $rep/$CTR (exec RBAC / runtime restrictions) — recorded, continuing"
+      FAIL=$((FAIL+1)); continue
+    fi
+    RPT="$OUTDIR/report-$LBL.txt"
+    say "running audit (read-only; this can take up to a minute — find / scan)..."
+    if oc exec -n "$NS" "$rep" -c "$CTR" -- sh -c "NET_PROBE=$NET_PROBE sh /tmp/.cea-audit.sh" > "$RPT" 2>&1; then
+      OK=$((OK+1))
+    else
+      note "script exited nonzero on $rep/$CTR — partial report kept"
+      OK=$((OK+1))
+    fi
+    CR=$(grep -c '^\[CRIT\]' "$RPT" 2>/dev/null); HI=$(grep -c '^\[HIGH\]' "$RPT" 2>/dev/null); ME=$(grep -c '^\[MED \]' "$RPT" 2>/dev/null)
+    say "report: $RPT  (CRIT=${CR:-0} HIGH=${HI:-0} MED=${ME:-0})"
+    # token is identical across a pod's containers -> fetch once per pod.
+    if [ "$FETCHTOK" -eq 1 ] && [ "$TOKDONE" -eq 0 ]; then
+      TK="$OUTDIR/token-$rep.token"
+      if oc exec -n "$NS" "$rep" -c "$CTR" -- cat /var/run/secrets/kubernetes.io/serviceaccount/token > "$TK" 2>/dev/null && [ -s "$TK" ]; then
+        chmod 600 "$TK" 2>/dev/null
+        say "SA token saved: $TK (mode 600 — LIVE credential, delete after the cluster pass)"
+        TOKDONE=1
+      else
+        note "token not readable on $rep/$CTR"; rm -f "$TK"
+      fi
+    fi
+    if oc exec -n "$NS" "$rep" -c "$CTR" -- rm -f /tmp/.cea-audit.sh >/dev/null 2>&1; then
+      say "cleanup: /tmp/.cea-audit.sh removed from $rep/$CTR"
+    else
+      note "cleanup exec failed on $rep/$CTR — remove /tmp/.cea-audit.sh manually"
+    fi
+  done
 done <<EOF
 $FPR
 EOF
 
 # ---- summary + next steps ---------------------------------------------------
 hdr "3. SUMMARY"
-say "postures: $PLAN | executed: $OK | push/exec failures: $FAIL"
+say "postures: $PLAN | container audits run: $OK | push/exec failures: $FAIL | distroless skipped: $SKIP"
 say "reports + script snapshot in: $OUTDIR/"
 say ""
 say "next — cluster-side pass per identity (openshift-cluster-audit.sh v1.1):"

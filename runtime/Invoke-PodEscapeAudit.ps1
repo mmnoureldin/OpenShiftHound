@@ -205,55 +205,77 @@ Copy-Item -LiteralPath $AuditScript -Destination (Join-Path $OutDir (Split-Path 
 
 # ---- execute per target -----------------------------------------------------
 Write-Host "`n=== 2. EXECUTION ($($targets.Count) pod(s)) ===" -ForegroundColor Cyan
-$ok = 0; $fail = 0; $idx = 0
+$ok = 0; $fail = 0; $skip = 0; $idx = 0
 foreach ($t in $targets) {
   $idx++
   $ns = $t.Namespace; $pod = $t.Name
   Write-Host ("`n--- [{0}/{1}] {2}/{3} ---" -f $idx, $targets.Count, $ns, $pod) -ForegroundColor Cyan
 
-  # (1) push: stream the LF/no-BOM temp file into the pod over exec stdin.
-  #     Start-Process -RedirectStandardInput reads the file bytes verbatim, which
-  #     is why PowerShell's missing `<` and its CRLF/BOM rewriting do not apply.
-  $pushArgs = @('exec','-i','-n',$ns,$pod,'--','sh','-c','cat > /tmp/.cea-audit.sh')
-  $proc = Start-Process -FilePath $oc -ArgumentList $pushArgs -RedirectStandardInput $tmpScript `
-                        -NoNewWindow -Wait -PassThru
-  if ($proc.ExitCode -ne 0) {
-    Write-Host "  [NOTE] push failed (exec RBAC or runtime restrictions) — skipping" -ForegroundColor Yellow
-    $fail++; continue
-  }
+  # Audit EVERY container — a sidecar can carry different caps/image than the app.
+  $ctrRaw = (& $oc get pod $pod -n $ns -o 'jsonpath={.spec.containers[*].name}' 2>$null)
+  $ctrs = @()
+  if ($ctrRaw) { $ctrs = @($ctrRaw.Trim() -split '\s+') }
+  if ($ctrs.Count -eq 0) { $ctrs = @($null) }   # let oc pick the default container
+  if ($ctrs.Count -gt 1) { Write-Host ("  pod has {0} containers — auditing each" -f $ctrs.Count) }
 
-  # (2) run read-only, capture stdout+stderr to the report.
-  $rpt = Join-Path $OutDir ("report-{0}.txt" -f $pod)
-  & $oc exec -n $ns $pod -- sh -c "NET_PROBE=$NetProbe sh /tmp/.cea-audit.sh" 2>&1 |
-    Out-File -FilePath $rpt -Encoding utf8
-  $ok++
+  $tokenDone = $false
+  foreach ($ctr in $ctrs) {
+    $cArgs = @(); $label = $pod
+    if ($ctr) { $cArgs = @('-c', $ctr); if ($ctrs.Count -gt 1) { $label = "$pod-$ctr" } }
 
-  $crit = (Select-String -Path $rpt -Pattern '^\[CRIT\]' -ErrorAction SilentlyContinue).Count
-  $high = (Select-String -Path $rpt -Pattern '^\[HIGH\]' -ErrorAction SilentlyContinue).Count
-  $med  = (Select-String -Path $rpt -Pattern '^\[MED \]' -ErrorAction SilentlyContinue).Count
-  $share = if ($t.Count -gt 1) { " (stands in for $($t.Count) pod(s))" } else { "" }
-  Write-Host ("  report: {0}  CRIT={1} HIGH={2} MED={3}{4}" -f $rpt, $crit, $high, $med, $share)
-
-  # (3) optional token fetch for the cluster-side pass — LIVE credential.
-  if ($FetchTokens) {
-    $tk = Join-Path $OutDir ("token-{0}.token" -f $pod)
-    & $oc exec -n $ns $pod -- cat /var/run/secrets/kubernetes.io/serviceaccount/token 2>$null |
-      Out-File -FilePath $tk -Encoding ascii -NoNewline
-    if ((Test-Path $tk) -and (Get-Item $tk).Length -gt 0) {
-      Write-Host "  SA token saved: $tk  (LIVE credential — delete after the cluster pass)" -ForegroundColor Yellow
-    } else {
-      Remove-Item -LiteralPath $tk -ErrorAction SilentlyContinue
-      Write-Host "  [NOTE] token not readable on this pod" -ForegroundColor Yellow
+    # distroless / scratch: no /bin/sh -> cannot push or run a shell script.
+    & $oc exec -n $ns $pod @cArgs -- sh -c 'exit 0' *> $null
+    if ($LASTEXITCODE -ne 0) {
+      Write-Host ("  [NOTE] container '{0}' has no usable /bin/sh (distroless/scratch) — SKIPPED" -f $ctr) -ForegroundColor Yellow
+      Write-Host  "         audit it with an ephemeral debug container sharing its namespaces:"
+      Write-Host ("         kubectl debug -n {0} {1} -it --image=busybox:latest --target={2} -- sh" -f $ns, $pod, $ctr)
+      $skip++; continue
     }
-  }
 
-  # (4) cleanup: remove the pushed script.
-  & $oc exec -n $ns $pod -- rm -f /tmp/.cea-audit.sh 2>$null
+    # (1) push: stream the LF/no-BOM temp file into the pod over exec stdin.
+    #     Start-Process -RedirectStandardInput reads the file bytes verbatim, which
+    #     is why PowerShell's missing `<` and its CRLF/BOM rewriting do not apply.
+    $pushArgs = @('exec','-i','-n',$ns,$pod) + $cArgs + @('--','sh','-c','cat > /tmp/.cea-audit.sh')
+    $proc = Start-Process -FilePath $oc -ArgumentList $pushArgs -RedirectStandardInput $tmpScript `
+                          -NoNewWindow -Wait -PassThru
+    if ($proc.ExitCode -ne 0) {
+      Write-Host "  [NOTE] push failed (exec RBAC or runtime restrictions) — skipping" -ForegroundColor Yellow
+      $fail++; continue
+    }
+
+    # (2) run read-only, capture stdout+stderr to the report.
+    $rpt = Join-Path $OutDir ("report-{0}.txt" -f $label)
+    & $oc exec -n $ns $pod @cArgs -- sh -c "NET_PROBE=$NetProbe sh /tmp/.cea-audit.sh" 2>&1 |
+      Out-File -FilePath $rpt -Encoding utf8
+    $ok++
+
+    $crit = (Select-String -Path $rpt -Pattern '^\[CRIT\]' -ErrorAction SilentlyContinue).Count
+    $high = (Select-String -Path $rpt -Pattern '^\[HIGH\]' -ErrorAction SilentlyContinue).Count
+    $med  = (Select-String -Path $rpt -Pattern '^\[MED \]' -ErrorAction SilentlyContinue).Count
+    $share = if ($t.Count -gt 1) { " (stands in for $($t.Count) pod(s))" } else { "" }
+    Write-Host ("  {0}  CRIT={1} HIGH={2} MED={3}{4}" -f $rpt, $crit, $high, $med, $share)
+
+    # (3) token — once per pod (identical across a pod's containers). LIVE credential.
+    if ($FetchTokens -and -not $tokenDone) {
+      $tk = Join-Path $OutDir ("token-{0}.token" -f $pod)
+      & $oc exec -n $ns $pod @cArgs -- cat /var/run/secrets/kubernetes.io/serviceaccount/token 2>$null |
+        Out-File -FilePath $tk -Encoding ascii -NoNewline
+      if ((Test-Path $tk) -and (Get-Item $tk).Length -gt 0) {
+        Write-Host "  SA token saved: $tk  (LIVE credential — delete after the cluster pass)" -ForegroundColor Yellow
+        $tokenDone = $true
+      } else {
+        Remove-Item -LiteralPath $tk -ErrorAction SilentlyContinue
+      }
+    }
+
+    # (4) cleanup: remove the pushed script.
+    & $oc exec -n $ns $pod @cArgs -- rm -f /tmp/.cea-audit.sh 2>$null
+  }
 }
 
 # ---- summary ----------------------------------------------------------------
 Write-Host "`n=== 3. SUMMARY ===" -ForegroundColor Cyan
-Write-Host ("  targets: {0} | executed: {1} | push/exec failures: {2}" -f $targets.Count, $ok, $fail)
+Write-Host ("  targets: {0} | container audits run: {1} | push/exec failures: {2} | distroless skipped: {3}" -f $targets.Count, $ok, $fail, $skip)
 Write-Host "  reports in: $OutDir"
 Write-Host "  hot spots across all reports:"
 Select-String -Path (Join-Path $OutDir 'report-*.txt') -Pattern '^\[(CRIT|HIGH)\]' -ErrorAction SilentlyContinue |

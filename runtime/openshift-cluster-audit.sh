@@ -1,6 +1,11 @@
 #!/bin/sh
 # =============================================================================
-# openshift-cluster-audit.sh v1.1 — workstation-side OpenShift cluster audit
+# openshift-cluster-audit.sh v1.2 — workstation-side OpenShift cluster audit
+# v1.2 additions: broad/implicit-group bindings (section 7b: self-provisioner,
+#   system:authenticated[:oauth], system:serviceaccounts, powerful roles to wide
+#   groups); CSR approve/sign + oauthaccesstokens theft (sections 3/4); namespace
+#   Pod Security Admission enforce labels (section 6); NodePort/LoadBalancer
+#   services + fail-open admission webhooks (section 9b); widened who-can.
 # v1.1 additions: section 5b namespace fingerprint — groups all pods by security
 #   posture (SA, SCC, host* flags, privileged, caps, runAsUser, hostPath, image)
 #   and names a REPRESENTATIVE pod per posture, so the in-container audit runs
@@ -133,6 +138,9 @@ ci_me impersonate groups && crit "you can IMPERSONATE GROUPS: join privileged gr
 ci_me create clusterrolebindings && crit "you can create CLUSTERROLEBINDINGS: bind cluster-admin to yourself = instant cluster takeover" || true
 ci_me escalate clusterroles && crit "you have ESCALATE on clusterroles: grant any permission cluster-wide" || true
 ci_me list securitycontextconstraints && say "you can list SCCs (enumeration)" || true
+ci_me approve certificatesigningrequests.certificates.k8s.io && crit "you can APPROVE CSRs: approve+sign a client cert for any identity (e.g. system:masters) = cluster takeover" || true
+ci_me create certificatesigningrequests.certificates.k8s.io && high "you can CREATE CSRs: request client certs (dangerous when paired with approve/sign)" || true
+ci_me get oauthaccesstokens.oauth.openshift.io && crit "you can READ oauthaccesstokens: steal other users' live OAuth session tokens" || true
 
 # ------------------------------------------------- 4. SA token identity
 hdr "4. SA TOKEN ANALYSIS (the pod's identity)"
@@ -185,6 +193,8 @@ if [ -n "$TOKEN" ]; then
   pv high "impersonate groups (join privileged groups)" impersonate groups
   pv crit "create nodes/proxy (reach every node's kubelet via API)" create nodes/proxy
   pv high "get nodes (node enumeration)" get nodes
+  pv crit "approve certificatesigningrequests (approve+sign client certs = forge any identity)" approve certificatesigningrequests.certificates.k8s.io
+  pv crit "get oauthaccesstokens (steal live user session tokens)" get oauthaccesstokens.oauth.openshift.io
   pv crit "create machineconfigs (node takeover via MCO)" create machineconfigs
   pv high "get machineconfigs (read node root config: keys, hashes)" get machineconfigs
   pv high "create buildconfigs (build pods run under permissive builder SCC)" create buildconfigs
@@ -273,6 +283,10 @@ fi
 say "who-can use scc/privileged (needs SubjectAccessReview rights):"
 WCP=$(oc adm policy who-can use scc/privileged 2>/dev/null | head -30)
 if [ -n "$WCP" ]; then printf '%s\n' "$WCP" | sed 's/^/  /'; else note "who-can denied: needs impersonate/SAR rights — run as admin"; fi
+for VR in "use scc/anyuid" "create pods" "impersonate users"; do
+  WC=$(oc adm policy who-can $VR 2>/dev/null | grep -vE '^$|^Namespace:|^Verb:|^Resource:|^API' | head -15)
+  [ -n "$WC" ] && { say "who-can $VR:"; printf '%s\n' "$WC" | sed 's/^/  /'; }
+done
 say "namespaces EXEMPT from SCC label-sync / run-level (pods there escape SCC admission):"
 if [ "$HAVE_JQ" -eq 1 ]; then
   EXNS=$(oc get namespaces -o json 2>/dev/null | jq -r '.items[] | select((.metadata.labels["openshift.io/run-level"] // "") != "" or .metadata.labels["security.openshift.io/scc.podSecurityLabelSync"] == "false") | .metadata.name' 2>/dev/null)
@@ -280,6 +294,18 @@ else
   EXNS=$(oc get namespaces -o custom-columns=N:.metadata.name,RL:.metadata.labels.openshift\.io/run-level,SY:.metadata.labels.security\.openshift\.io/scc\.podSecurityLabelSync --no-headers 2>/dev/null | awk '$2!="<none>" || $3=="false"{print $1}')
 fi
 if [ -n "$EXNS" ]; then printf '%s\n' "$EXNS" | sed 's/^/  exempt: /'; high "SCC-exempt namespaces found above: any pod created there evades restricted-v2 admission"; else say "  none found (or namespaces not listable)"; fi
+say "Pod Security Admission enforce labels (pod-security.kubernetes.io/enforce):"
+if [ "$HAVE_JQ" -eq 1 ]; then
+  PSAL=$(oc get namespaces -o json 2>/dev/null | jq -r '.items[] | select(.metadata.labels["pod-security.kubernetes.io/enforce"]) | "\(.metadata.name)=\(.metadata.labels["pod-security.kubernetes.io/enforce"])"' 2>/dev/null)
+else
+  PSAL=$(oc get namespaces -o custom-columns=N:.metadata.name,E:.metadata.labels.pod-security\.kubernetes\.io/enforce --no-headers 2>/dev/null | awk '$2!="<none>" && $2!=""{print $1"="$2}')
+fi
+if [ -n "$PSAL" ]; then
+  printf '%s\n' "$PSAL" | sed 's/^/  psa: /'
+  printf '%s\n' "$PSAL" | grep -q '=privileged' && high "namespace(s) with PSA enforce=privileged: pods there bypass baseline/restricted pod-security admission"
+else
+  say "  no explicit PSA enforce labels (cluster default applies)"
+fi
 
 # ------------------------------------------------- 7. cluster-admin bindings
 hdr "7. CLUSTER-ADMIN SERVICE ACCOUNTS"
@@ -290,6 +316,22 @@ else
   CASAS=$(oc get clusterrolebindings -o custom-columns=N:.metadata.name,R:.roleRef.name,K:.subjects[*].kind,SN:.subjects[*].name,SNS:.subjects[*].namespace --no-headers 2>/dev/null | awk '$2=="cluster-admin" && $3 ~ /ServiceAccount/{for(i=4;i<=NF;i++) print $i"  <- binding "$1}')
 fi
 if [ -n "$CASAS" ]; then printf '%s\n' "$CASAS" | sed 's/^/  /'; high "SA(s) hold cluster-admin directly: compromising their pod/namespace = full cluster compromise"; else say "  none found (or bindings not listable by current identity)"; fi
+
+# ------------------------------------------------- 7b. broad / implicit-group bindings
+hdr "7b. BROAD & IMPLICIT-GROUP BINDINGS (not just cluster-admin)"
+say "powerful roles bound to everyone-ish groups (system:authenticated[:oauth], all SAs):"
+if [ "$HAVE_JQ" -eq 1 ]; then
+  BROAD=$(oc get clusterrolebindings -o json 2>/dev/null | jq -r '.items[] as $b | ($b.subjects // [])[] | select(.name=="system:authenticated" or .name=="system:authenticated:oauth" or .name=="system:unauthenticated" or .name=="system:serviceaccounts") | "\($b.roleRef.name) <- \($b.metadata.name) (subject \(.name))"' 2>/dev/null | sort -u | head -30)
+else
+  BROAD=$(oc get clusterrolebindings -o custom-columns=N:.metadata.name,R:.roleRef.name,SUBJ:.subjects[*].name --no-headers 2>/dev/null | awk '/system:authenticated|system:unauthenticated|system:serviceaccounts/{print $2" <- "$1}' | sort -u | head -30)
+fi
+if [ -n "$BROAD" ]; then
+  printf '%s\n' "$BROAD" | sed 's/^/  /'
+  printf '%s\n' "$BROAD" | grep -qi 'self-provisioner' && med "self-provisioner bound to authenticated users (OpenShift default): any logged-in user can create projects — benign by default but widens blast radius"
+  printf '%s\n' "$BROAD" | grep -qiE 'cluster-admin|cluster-reader|(^| )admin |(^| )edit ' && crit "powerful role (admin/edit/cluster-reader/cluster-admin) bound to a broad group: every matching identity inherits it"
+else
+  say "  none found (or bindings not listable)"
+fi
 
 # ------------------------------------------------- 8. build & tekton pipeline paths
 hdr "8. BUILD / PIPELINE ABUSE SURFACE"
@@ -328,6 +370,17 @@ else
   NOTLS=$(oc get routes -A -o custom-columns=NS:.metadata.namespace,N:.metadata.name,H:.spec.host,T:.spec.tls.termination --no-headers 2>/dev/null | awk '$4=="<none>"||$4==""{print $1"/"$2" -> "$3}' | head -10)
 fi
 if [ -n "$NOTLS" ]; then printf '%s\n' "$NOTLS" | sed 's/^/  no-tls: /'; med "cluster-wide no-TLS routes above: token/session sniffing surface"; fi
+
+# ------------------------------------------------- 9b. service exposure + webhooks
+hdr "9b. SERVICE EXPOSURE & ADMISSION WEBHOOKS"
+NPS=$(oc get svc -A --no-headers -o custom-columns=NS:.metadata.namespace,N:.metadata.name,T:.spec.type 2>/dev/null | awk '$3=="NodePort"||$3=="LoadBalancer"{print $1"/"$2" ("$3")"}' | head -20)
+if [ -n "$NPS" ]; then printf '%s\n' "$NPS" | sed 's/^/  exposed: /'; med "NodePort/LoadBalancer services above: reachable off-cluster — confirm they front authenticated endpoints"; else say "  no NodePort/LoadBalancer services visible"; fi
+if [ "$HAVE_JQ" -eq 1 ]; then
+  FOW=$( { oc get validatingwebhookconfigurations -o json 2>/dev/null; oc get mutatingwebhookconfigurations -o json 2>/dev/null; } | jq -r '.items[]? | .metadata.name as $n | (.webhooks // [])[] | select((.failurePolicy // "Fail")=="Ignore") | "\($n) / \(.name)"' 2>/dev/null | head -20)
+  if [ -n "$FOW" ]; then printf '%s\n' "$FOW" | sed 's/^/  fail-open: /'; med "admission webhooks with failurePolicy=Ignore: if the webhook is down, its policy (incl. SCC/PSA-adjacent controls) is silently skipped"; else say "  no fail-open admission webhooks found"; fi
+else
+  note "jq missing: webhook failurePolicy check skipped (oc get validatingwebhookconfigurations -o yaml | grep -i failurePolicy)"
+fi
 
 # ------------------------------------------------- 10. wildcard SA sweep (--loud)
 if [ "$LOUD" -eq 1 ]; then
