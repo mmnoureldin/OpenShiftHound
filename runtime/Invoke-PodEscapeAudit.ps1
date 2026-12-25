@@ -209,6 +209,12 @@ Copy-Item -LiteralPath $AuditScript -Destination (Join-Path $OutDir (Split-Path 
 # file never gets created). Returns $true on exit 0.
 function Push-PodFile {
   param($ocPath, [string]$ns, [string]$pod, [string[]]$cArgs, [string]$localFile, [string]$remote)
+  # Method 1: oc cp — the reliable path (needs tar in the image). Does not depend
+  # on stdin streaming, which can fail under PowerShell ISE / certain consoles.
+  & $ocPath cp $localFile "$ns/${pod}:$remote" @cArgs 2>$null
+  if ($LASTEXITCODE -eq 0) { return $true }
+  # Method 2 (fallback): stream raw bytes over `oc exec` stdin — needs only sh+cat,
+  # covers images that ship no tar.
   $cPart = ''
   if ($cArgs.Count -gt 0) { $cPart = ($cArgs -join ' ') }
   $psi = New-Object System.Diagnostics.ProcessStartInfo

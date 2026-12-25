@@ -53,6 +53,10 @@ function Get-PostureKey {
 
 function Push-PodFile {
   param($ocPath, [string]$ns, [string]$pod, [string[]]$cArgs, [string]$localFile, [string]$remote)
+  # Method 1: oc cp (reliable; needs tar in the image; no stdin streaming).
+  & $ocPath cp $localFile "$ns/${pod}:$remote" @cArgs 2>$null
+  if ($LASTEXITCODE -eq 0) { return $true }
+  # Method 2 (fallback): raw bytes over `oc exec` stdin — needs only sh+cat.
   $cPart = ''
   if ($cArgs.Count -gt 0) { $cPart = ($cArgs -join ' ') }
   $psi = New-Object System.Diagnostics.ProcessStartInfo
