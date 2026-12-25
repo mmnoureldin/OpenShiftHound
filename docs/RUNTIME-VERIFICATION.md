@@ -28,8 +28,8 @@ state), so it stays an out-of-process companion.
 
 | Script | Runs | Answers (not derivable from manifests) |
 |---|---|---|
-| `container-escape-audit.sh` (v1.4) | inside a pod | effective **+ ambient/inheritable** caps vs *requested* caps, kernel CVE windows (Dirty COW/Pipe, 0185/0492/22555/0386/1086) **+ runtime CVEs (runc 5736, 21626 Leaky Vessels), PwnKit, Looney Tunables, GameOver(lay)**, live seccomp/LSM/userns, gid-0 writable surface (`/etc/passwd`, sudoers, `ld.so.preload`, modprobe, PATH), SUID/file-caps, runtime sockets, `release_agent`, `/proc/1/root` host reach, **co-tenant `/proc/*/environ`**, live SA-token RBAC, **on-disk credential loot (kubeconfig, cloud/docker/ssh/git creds, mounted configmaps — masked)** |
-| `openshift-cluster-audit.sh` (v1.2) | your workstation (`oc login`) | the **live authorizer's** answer (`SelfSubjectAccessReview` / `can-i`) for the pod's *actual* token — catching aggregation/admission/impersonation that static RBAC resolution can miss — plus OAuth well-known recon, degraded operators, no-TLS routes, kubelet/metadata probes, **broad/implicit-group bindings (self-provisioner, `system:authenticated[:oauth]`), CSR approve/sign + `oauthaccesstokens` theft, namespace PSA enforce labels, NodePort/LoadBalancer services, fail-open admission webhooks** |
+| `container-escape-audit.sh` (v1.5) | inside a pod | effective **+ ambient/inheritable** caps vs *requested* caps, kernel CVE windows (Dirty COW/Pipe, 0185/0492/22555/0386/1086) **+ runtime CVEs (runc 5736, 21626 Leaky Vessels), PwnKit, Looney Tunables, GameOver(lay)**, live seccomp/LSM/userns, gid-0 writable surface (`/etc/passwd`, sudoers, `ld.so.preload`, modprobe, PATH), SUID/file-caps, runtime sockets, `release_agent`, `/proc/1/root` host reach, **co-tenant `/proc/*/environ`**, live SA-token RBAC, **on-disk credential loot (kubeconfig, cloud/docker/ssh/git creds, mounted configmaps — masked)**, **egress & lateral map (live sockets, process tree, declared endpoints, reachability probes + Server-header fingerprint)** |
+| `openshift-cluster-audit.sh` (v1.3) | your workstation (`oc login`) | the **live authorizer's** answer (`SelfSubjectAccessReview` / `can-i`) for the pod's *actual* token — catching aggregation/admission/impersonation that static RBAC resolution can miss — plus OAuth well-known recon, degraded operators, no-TLS routes, kubelet/metadata probes, **broad/implicit-group bindings (self-provisioner, `system:authenticated[:oauth]`), CSR approve/sign + `oauthaccesstokens` theft, namespace PSA enforce labels, NodePort/LoadBalancer services, fail-open admission webhooks, NetworkPolicy coverage (no-policy namespaces, default-deny detection)** |
 | `audit-runall.sh` (v1.1) | your workstation (bash) | posture fingerprint + exec driver: collapses an N-pod namespace to its distinct **postures** and runs the in-pod audit once per posture — **auditing every container and flagging distroless/scratch containers** with the `kubectl debug` fallback |
 | `Invoke-PodEscapeAudit.ps1` | your workstation (**Windows PowerShell 5.1+**) | the same driver as `audit-runall.sh` (multi-container + distroless-aware), for operators with no bash/WSL |
 
@@ -160,6 +160,33 @@ POSIX shell (Linux/macOS/WSL/Git Bash on Windows); `jq` and `curl` are optional.
 ```
 
 ---
+
+## Egress mapping & network segmentation
+
+Pods shouldn't have uniform reach to internal or external resources. The runtime
+layer checks this from two angles:
+
+- **Control plane** — `openshift-cluster-audit.sh` section 11b reports which
+  namespaces have no `NetworkPolicy` (default allow-all), lists the target
+  namespace's policies, and flags the absence of a default-deny ingress policy.
+- **Data plane** — `container-escape-audit.sh` section R enumerates the pod's
+  live sockets (listening = exposed, established = active dependency) and process
+  tree, extracts the service endpoints declared in its env/config, then (under
+  `NET_PROBE`) TCP-connect-tests those endpoints and grabs a `Server:` header for
+  a light fingerprint. A reachable endpoint that isn't an intended dependency is
+  a segmentation gap.
+
+To validate reachability **between** pods (a segmentation matrix), feed one pod a
+list of other pods' `host:port` via `OSH_PROBE_TARGETS`:
+
+```sh
+# can pod A reach pod B's service and the DB, when policy says it shouldn't?
+oc exec -n <ns> <podA> -- env OSH_PROBE_TARGETS="10.128.3.14:8080,db.data.svc:5432" NET_PROBE=1 sh /tmp/.cea-audit.sh
+```
+
+Each target is reported REACHABLE (policy allows this hop) or blocked (segmentation
+holds). A driver can collect pod IPs cluster-side and fan this across pods to build
+the full matrix.
 
 ## Feeding results back into the graph
 

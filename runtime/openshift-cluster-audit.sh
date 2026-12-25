@@ -1,6 +1,9 @@
 #!/bin/sh
 # =============================================================================
-# openshift-cluster-audit.sh v1.2 — workstation-side OpenShift cluster audit
+# openshift-cluster-audit.sh v1.3 — workstation-side OpenShift cluster audit
+# v1.3 additions: section 11b network segmentation — NetworkPolicy coverage
+#   (namespaces with no policy = default allow-all; target-namespace policies;
+#   default-deny ingress detection) to pair with the in-pod data-plane probes.
 # v1.2 additions: broad/implicit-group bindings (section 7b: self-provisioner,
 #   system:authenticated[:oauth], system:serviceaccounts, powerful roles to wide
 #   groups); CSR approve/sign + oauthaccesstokens theft (sections 3/4); namespace
@@ -443,6 +446,37 @@ if [ "$ADMIN" -eq 1 ]; then
 else
   hdr "11. DANGLING SA REFERENCES"
   say "skipped (pass --admin; needs cluster-wide binding list rights)"
+fi
+
+# ------------------------------------------------- 11b. network segmentation
+hdr "11b. NETWORK SEGMENTATION (NetworkPolicy coverage)"
+say "pods should not have uniform reachability — this checks where isolation is absent:"
+NPNS=$(oc get networkpolicies -A --no-headers -o custom-columns=NS:.metadata.namespace 2>/dev/null | sort -u)
+if [ -z "$NPNS" ]; then
+  high "NO NetworkPolicies visible cluster-wide: default allow-all — any pod can reach any pod (no segmentation), or you lack list rights"
+else
+  say "namespaces that HAVE at least one NetworkPolicy:"
+  printf '%s\n' "$NPNS" | sed 's/^/  /' | head -30
+  # user/application namespaces (skip platform ns) that carry NO policy = allow-all
+  NOPOL=""
+  for n in $(oc get namespaces -o name 2>/dev/null | sed 's|namespace/||'); do
+    case "$n" in kube-*|openshift-*|default) continue;; esac
+    printf '%s\n' "$NPNS" | grep -qx "$n" || NOPOL="$NOPOL $n"
+  done
+  [ -n "$NOPOL" ] && med "application namespaces with NO NetworkPolicy (default allow-all inside them):$NOPOL"
+fi
+say "NetworkPolicies in target namespace '$NS':"
+NPL=$(oc get networkpolicies -n "$NS" --no-headers 2>/dev/null)
+if [ -n "$NPL" ]; then
+  printf '%s\n' "$NPL" | sed 's/^/  /'
+  if [ "$HAVE_JQ" -eq 1 ]; then
+    DD=$(oc get networkpolicies -n "$NS" -o json 2>/dev/null | jq -r '.items[] | select(((.spec.podSelector // {}) | length)==0 and ((.spec.policyTypes // []) | index("Ingress")) and ((.spec.ingress // []) | length)==0) | .metadata.name' 2>/dev/null)
+    if [ -n "$DD" ]; then say "default-deny ingress policy present: $DD (good baseline — traffic denied unless explicitly allowed)"; else med "no default-deny ingress policy in '$NS': pods are reachable unless a specific policy restricts each one"; fi
+  else
+    note "jq missing: inspect for a default-deny (empty podSelector, Ingress type, no ingress rules) manually: oc get networkpolicy -n $NS -o yaml"
+  fi
+else
+  high "target namespace '$NS' has NO NetworkPolicy: every pod in it is reachable from anywhere the fabric allows (default allow-all)"
 fi
 
 # ------------------------------------------------- 12. verdict

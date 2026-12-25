@@ -1,6 +1,11 @@
 #!/bin/sh
 # =============================================================================
-# container-escape-audit.sh v1.4 — read-only container escape / privesc audit
+# container-escape-audit.sh v1.5 — read-only container escape / privesc audit
+# v1.5 additions: section R egress & lateral-movement map — live sockets
+#   (ss/netstat or /proc/net/tcp), process tree, service endpoints declared in
+#   env/config, NET_PROBE reachability test of those endpoints (data-plane
+#   segmentation check) with a Server-header fingerprint, and an
+#   OSH_PROBE_TARGETS hook for a driver-injected cross-pod reachability matrix.
 # v1.4 additions: section Q on-disk credential loot (kubeconfig, cloud/docker/ssh/
 #   git creds, mounted configmaps — values MASKED, never printed); container-
 #   runtime CVE awareness (runc CVE-2019-5736, CVE-2024-21626 "Leaky Vessels");
@@ -932,6 +937,110 @@ if [ "$FINDAVAIL" -eq 1 ]; then
   if [ "$HITS" -gt 0 ]; then H=$((H+HITS)); say "$HITS config file(s) held secret-looking values (masked above) — rotate anything real"; else say "no secret-looking values in scanned config files"; fi
 else
   note "find unavailable: config-file credential scan skipped"
+fi
+
+# ---------------------------------------------------------------- R. egress map
+# Pods should NOT have uniform reach to internal/external resources. This maps
+# this pod's outbound dependencies and lateral-movement surface: live sockets +
+# process tree, the service endpoints declared in its env/config (paired with any
+# credentials section Q flagged), and — under NET_PROBE — which of those endpoints
+# are actually REACHABLE (a data-plane check of segmentation / NetworkPolicy).
+# Read-only: it lists sockets and makes TCP connect-and-close probes, no payload.
+hdr "R. EGRESS & LATERAL-MOVEMENT MAP"
+
+# url-or-host[:port] -> "host port" (port guessed from scheme when absent). Pure
+# POSIX parameter expansion — no sed/awk — so it runs under busybox/dash too.
+ep_hostport() {
+  _e=$1; _scheme=""
+  case "$_e" in *://*) _scheme=${_e%%://*}; _e=${_e#*://};; esac
+  _e=${_e##*@}            # drop user:pass@
+  _e=${_e%%/*}            # drop /path
+  _e=${_e%%\?*}           # drop ?query
+  case "$_e" in
+    \[*\]*) _h=${_e%%]*}; _h=${_h#\[}; _p=${_e##*]:}; [ "$_p" = "$_e" ] && _p="" ;;  # [ipv6]:port
+    *:*) _h=${_e%:*}; _p=${_e##*:} ;;
+    *)   _h=$_e; _p="" ;;
+  esac
+  if [ -z "$_p" ]; then
+    case "$_scheme" in
+      https|rediss|amqps|ldaps) _p=443 ;; http) _p=80 ;; ftp) _p=21 ;;
+      postgres|postgresql) _p=5432 ;; mysql) _p=3306 ;; redis) _p=6379 ;;
+      mongodb) _p=27017 ;; amqp) _p=5672 ;; ldap) _p=389 ;; grpc) _p=443 ;; *) _p="" ;;
+    esac
+  fi
+  [ -n "$_h" ] && printf '%s %s' "$_h" "$_p"
+}
+
+# R1. live sockets: LISTEN = this pod's exposed ports; ESTAB = active dependencies.
+say "live sockets (LISTEN = exposed here; ESTAB = active outbound dependency):"
+if have ss; then
+  ss -tunap 2>/dev/null | awk 'NR>1' | head -40 | sed 's/^/  /'
+elif have netstat; then
+  netstat -tunp 2>/dev/null | awk 'NR>2' | head -40 | sed 's/^/  /'
+else
+  # /proc/net/tcp fallback (always present): decode v4 LISTEN(0A)/ESTAB(01).
+  dep_hexip() { _a=${1%:*}; _p=${1#*:}
+    printf '%d.%d.%d.%d:%d' \
+      0x$(printf '%s' "$_a" | cut -c7-8) 0x$(printf '%s' "$_a" | cut -c5-6) \
+      0x$(printf '%s' "$_a" | cut -c3-4) 0x$(printf '%s' "$_a" | cut -c1-2) 0x"$_p"; }
+  awk 'NR>1 && ($4=="01"||$4=="0A"){print $4, $2, $3}' /proc/net/tcp 2>/dev/null | head -60 | while read -r st loc rem; do
+    if [ "$st" = "0A" ]; then say "LISTEN $(dep_hexip "$loc")"
+    else say "ESTAB  $(dep_hexip "$loc") -> $(dep_hexip "$rem")"; fi
+  done
+  V6=$(awk 'NR>1 && $4=="01"' /proc/net/tcp6 2>/dev/null | wc -l)
+  [ "${V6:-0}" -gt 0 ] && say "(+ $V6 established IPv6 connection(s) in /proc/net/tcp6 — not decoded)"
+fi
+
+# R2. process tree — attribute sockets / spot unexpected binaries.
+if have ps; then
+  say "process tree:"
+  { ps -eo pid,ppid,user,args 2>/dev/null || ps aux 2>/dev/null; } | head -25 | sed 's/^/  /'
+else
+  say "process list (ps absent; from /proc):"
+  for p in /proc/[0-9]*; do
+    c=$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null | cut -c1-80)
+    [ -n "$c" ] && say "${p#/proc/} $c"
+  done | head -25
+fi
+
+# R3. declared service endpoints in env + config (downstream dependencies).
+URLPAT='(https?|redis|rediss|amqps?|mongodb|postgresql|postgres|mysql|grpc|ldaps?|ftp)://[A-Za-z0-9._~:@%/?#=&+-]+|[A-Za-z0-9._-]+\.svc(\.cluster\.local)?(:[0-9]+)?|[A-Za-z0-9._-]+:[0-9][0-9][0-9]?[0-9]?[0-9]?'
+say "declared service endpoints (from env + config — this pod's dependencies):"
+EPS=$( { env 2>/dev/null; [ "$FINDAVAIL" -eq 1 ] && find $SCANDIRS -maxdepth 4 -type f \( -name '*.env' -o -name '*.properties' -o -name '*.conf' -o -name '*.cfg' -o -name '*.ini' -o -name '*.yaml' -o -name '*.yml' -o -name '*.json' -o -name '*.toml' \) 2>/dev/null -exec cat {} + 2>/dev/null; } \
+       | grep -Eio "$URLPAT" 2>/dev/null | sort -u | grep -viE '^(127\.|0\.0\.0\.0|localhost)' | head -40)
+if [ -n "$EPS" ]; then printf '%s\n' "$EPS" | sed 's/^/  endpoint: /'; else say "  none parsed"; fi
+[ -n "$EPS" ] && say "note: endpoints above may pair with the credentials flagged in section Q — a URL + its secret is a ready-made pivot"
+
+# R4. reachability of declared endpoints (NET_PROBE): the data-plane segmentation
+# test. A reachable endpoint that is NOT an intended dependency = weak isolation.
+if [ "${NET_PROBE:-1}" != "0" ] && [ -n "$EPS" ]; then
+  say "reachability of declared endpoints (connect-only; segmentation check):"
+  while IFS= read -r ep; do
+    [ -n "$ep" ] || continue
+    set -- $(ep_hostport "$ep"); h=$1; p=$2
+    { [ -n "$h" ] && isnum "$p"; } || continue
+    if tcp_open "$h" "$p" 3; then
+      BAN=""
+      have curl && BAN=$(curl -skI --max-time 4 "http://$h:$p/" 2>/dev/null | awk 'tolower($1)=="server:"{sub(/\r$/,"");$1="";sub(/^ /,"");print;exit}')
+      if [ -n "$BAN" ]; then med "REACHABLE $h:$p [server: $BAN] — reachable dependency; fingerprint for downstream review"
+      else med "REACHABLE $h:$p — reachable from this pod (confirm it is an intended dependency)"; fi
+    else
+      say "blocked  $h:$p (connect failed — segmentation in effect, or host down)"
+    fi
+  done <<EOF
+$EPS
+EOF
+fi
+
+# R5. explicit targets (OSH_PROBE_TARGETS="host:port,host:port") — lets a driver
+# inject a cross-pod reachability matrix to validate NetworkPolicy between pods.
+if [ -n "${OSH_PROBE_TARGETS:-}" ] && [ "${NET_PROBE:-1}" != "0" ]; then
+  say "explicit target probes (OSH_PROBE_TARGETS — cross-pod segmentation matrix):"
+  for tgt in $(printf '%s' "$OSH_PROBE_TARGETS" | tr ',' ' '); do
+    h=${tgt%:*}; p=${tgt##*:}; isnum "$p" || continue
+    if tcp_open "$h" "$p" 3; then med "REACHABLE $h:$p (explicit target): this pod CAN reach it — expected only if policy allows"
+    else say "blocked  $h:$p (explicit target): connection refused/filtered"; fi
+  done
 fi
 
 # ---------------------------------------------------------------- O. verdict
