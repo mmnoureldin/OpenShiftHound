@@ -141,7 +141,8 @@ ci_me impersonate groups && crit "you can IMPERSONATE GROUPS: join privileged gr
 ci_me create clusterrolebindings && crit "you can create CLUSTERROLEBINDINGS: bind cluster-admin to yourself = instant cluster takeover" || true
 ci_me escalate clusterroles && crit "you have ESCALATE on clusterroles: grant any permission cluster-wide" || true
 ci_me list securitycontextconstraints && say "you can list SCCs (enumeration)" || true
-ci_me approve certificatesigningrequests.certificates.k8s.io && crit "you can APPROVE CSRs: approve+sign a client cert for any identity (e.g. system:masters) = cluster takeover" || true
+ci_me approve certificatesigningrequests.certificates.k8s.io && crit "you can APPROVE CSRs: approve a client cert for any identity (e.g. system:masters) = cluster takeover" || true
+ci_me sign signers.certificates.k8s.io && crit "you can SIGN CSRs (signers): issue trusted client certs directly = forge identities" || true
 ci_me create certificatesigningrequests.certificates.k8s.io && high "you can CREATE CSRs: request client certs (dangerous when paired with approve/sign)" || true
 ci_me get oauthaccesstokens.oauth.openshift.io && crit "you can READ oauthaccesstokens: steal other users' live OAuth session tokens" || true
 
@@ -196,7 +197,8 @@ if [ -n "$TOKEN" ]; then
   pv high "impersonate groups (join privileged groups)" impersonate groups
   pv crit "create nodes/proxy (reach every node's kubelet via API)" create nodes/proxy
   pv high "get nodes (node enumeration)" get nodes
-  pv crit "approve certificatesigningrequests (approve+sign client certs = forge any identity)" approve certificatesigningrequests.certificates.k8s.io
+  pv crit "approve certificatesigningrequests (approve client certs = forge any identity)" approve certificatesigningrequests.certificates.k8s.io
+  pv crit "sign signers (issue trusted client certs for a signer)" sign signers.certificates.k8s.io
   pv crit "get oauthaccesstokens (steal live user session tokens)" get oauthaccesstokens.oauth.openshift.io
   pv crit "create machineconfigs (node takeover via MCO)" create machineconfigs
   pv high "get machineconfigs (read node root config: keys, hashes)" get machineconfigs

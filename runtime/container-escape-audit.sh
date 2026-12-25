@@ -6,6 +6,8 @@
 #   env/config, NET_PROBE reachability test of those endpoints (data-plane
 #   segmentation check) with a Server-header fingerprint, and an
 #   OSH_PROBE_TARGETS hook for a driver-injected cross-pod reachability matrix.
+#   Also section P: CSR approve/sign + oauthaccesstokens checks (control-plane
+#   identity-forging / session-theft paths), mirroring the cluster-side script.
 # v1.4 additions: section Q on-disk credential loot (kubeconfig, cloud/docker/ssh/
 #   git creds, mounted configmaps — values MASKED, never printed); container-
 #   runtime CVE awareness (runc CVE-2019-5736, CVE-2024-21626 "Leaky Vessels");
@@ -814,6 +816,9 @@ if [ -r "$SA/token" ] && have curl && [ -n "$KUBERNETES_SERVICE_HOST" ] && [ -n 
   pv crit "create machineconfigs (node takeover via Machine Config Operator)" create machineconfigs machineconfiguration.openshift.io "" ""
   pv high "get machineconfigs (read node root configs: keys, hashes, mounts)" get machineconfigs machineconfiguration.openshift.io "" ""
   pv high "create builds in '$NS' (build pods run under permissive build SAs)" create builds build.openshift.io "" "$NS"
+  pv crit "approve certificatesigningrequests (approve+sign client certs = forge any identity incl. system:masters)" approve certificatesigningrequests certificates.k8s.io "" ""
+  pv crit "sign signers (sign CSRs for a signer = issue trusted client certs)" sign signers certificates.k8s.io "" ""
+  pv crit "get oauthaccesstokens (steal other users' live OAuth session tokens)" get oauthaccesstokens oauth.openshift.io "" ""
   say "SSAR matrix: $DCNT of the tested permissions DENIED (each ALLOWED line above is an active path)"
   # --- Missing Service Account: dangling SA references in bindings
   # (binding JSON subjects serialize as {kind,name,namespace} fields, not the
