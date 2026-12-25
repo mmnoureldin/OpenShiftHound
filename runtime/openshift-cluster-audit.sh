@@ -377,10 +377,14 @@ NPS=$(oc get svc -A --no-headers -o custom-columns=NS:.metadata.namespace,N:.met
 if [ -n "$NPS" ]; then printf '%s\n' "$NPS" | sed 's/^/  exposed: /'; med "NodePort/LoadBalancer services above: reachable off-cluster — confirm they front authenticated endpoints"; else say "  no NodePort/LoadBalancer services visible"; fi
 if [ "$HAVE_JQ" -eq 1 ]; then
   FOW=$( { oc get validatingwebhookconfigurations -o json 2>/dev/null; oc get mutatingwebhookconfigurations -o json 2>/dev/null; } | jq -r '.items[]? | .metadata.name as $n | (.webhooks // [])[] | select((.failurePolicy // "Fail")=="Ignore") | "\($n) / \(.name)"' 2>/dev/null | head -20)
-  if [ -n "$FOW" ]; then printf '%s\n' "$FOW" | sed 's/^/  fail-open: /'; med "admission webhooks with failurePolicy=Ignore: if the webhook is down, its policy (incl. SCC/PSA-adjacent controls) is silently skipped"; else say "  no fail-open admission webhooks found"; fi
 else
-  note "jq missing: webhook failurePolicy check skipped (oc get validatingwebhookconfigurations -o yaml | grep -i failurePolicy)"
+  # no-jq fallback: jsonpath lists each config with its webhooks' failurePolicies
+  # (one comma-joined column per config); awk flags any config that contains Ignore.
+  FOW=$( { oc get validatingwebhookconfigurations -o custom-columns=N:.metadata.name,FP:.webhooks[*].failurePolicy --no-headers 2>/dev/null; \
+           oc get mutatingwebhookconfigurations  -o custom-columns=N:.metadata.name,FP:.webhooks[*].failurePolicy --no-headers 2>/dev/null; } \
+         | awk '$2 ~ /Ignore/ {print $1" (failurePolicy: "$2")"}' | head -20)
 fi
+if [ -n "$FOW" ]; then printf '%s\n' "$FOW" | sed 's/^/  fail-open: /'; med "admission webhooks with failurePolicy=Ignore: if the webhook is down, its policy (incl. SCC/PSA-adjacent controls) is silently skipped"; else say "  no fail-open admission webhooks found"; fi
 
 # ------------------------------------------------- 10. wildcard SA sweep (--loud)
 if [ "$LOUD" -eq 1 ]; then
