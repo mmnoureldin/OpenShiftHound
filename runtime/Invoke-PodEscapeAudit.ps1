@@ -203,6 +203,30 @@ if ($DryRun) {
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 Copy-Item -LiteralPath $AuditScript -Destination (Join-Path $OutDir (Split-Path $AuditScript -Leaf)) -ErrorAction SilentlyContinue
 
+# Push a local file into a pod over `oc exec` stdin by writing RAW BYTES to the
+# process's stdin stream. This is reliable on Windows PowerShell 5.1, unlike
+# Start-Process -RedirectStandardInput (which can leave stdin empty, so the pushed
+# file never gets created). Returns $true on exit 0.
+function Push-PodFile {
+  param($ocPath, [string]$ns, [string]$pod, [string[]]$cArgs, [string]$localFile, [string]$remote)
+  $cPart = ''
+  if ($cArgs.Count -gt 0) { $cPart = ($cArgs -join ' ') }
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $ocPath
+  $psi.Arguments = "exec -i -n $ns $pod $cPart -- sh -c ""cat > $remote"""
+  $psi.RedirectStandardInput = $true
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  try {
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $bytes = [System.IO.File]::ReadAllBytes($localFile)
+    $proc.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+    $proc.StandardInput.Close()
+    $proc.WaitForExit()
+    return ($proc.ExitCode -eq 0)
+  } catch { return $false }
+}
+
 # ---- execute per target -----------------------------------------------------
 Write-Host "`n=== 2. EXECUTION ($($targets.Count) pod(s)) ===" -ForegroundColor Cyan
 $ok = 0; $fail = 0; $skip = 0; $idx = 0
@@ -232,14 +256,13 @@ foreach ($t in $targets) {
       $skip++; continue
     }
 
-    # (1) push: stream the LF/no-BOM temp file into the pod over exec stdin.
-    #     Start-Process -RedirectStandardInput reads the file bytes verbatim, which
-    #     is why PowerShell's missing `<` and its CRLF/BOM rewriting do not apply.
-    $pushArgs = @('exec','-i','-n',$ns,$pod) + $cArgs + @('--','sh','-c','cat > /tmp/.cea-audit.sh')
-    $proc = Start-Process -FilePath $oc -ArgumentList $pushArgs -RedirectStandardInput $tmpScript `
-                          -NoNewWindow -Wait -PassThru
-    if ($proc.ExitCode -ne 0) {
-      Write-Host "  [NOTE] push failed (exec RBAC or runtime restrictions) — skipping" -ForegroundColor Yellow
+    # (1) push the LF/no-BOM temp file into the pod via raw stdin bytes, then
+    #     VERIFY it actually landed (catches a read-only /tmp or a blocked stdin).
+    $pushed = Push-PodFile $oc $ns $pod $cArgs $tmpScript '/tmp/.cea-audit.sh'
+    $landed = $false
+    if ($pushed) { if ((& $oc exec -n $ns $pod @cArgs -- sh -c 'test -s /tmp/.cea-audit.sh && echo ok' 2>$null) -match 'ok') { $landed = $true } }
+    if (-not $landed) {
+      Write-Host "  [NOTE] script did not land in pod (exec RBAC, read-only /tmp, or no cat) - skipping" -ForegroundColor Yellow
       $fail++; continue
     }
 

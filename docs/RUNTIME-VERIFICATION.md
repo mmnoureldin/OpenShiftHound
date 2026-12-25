@@ -87,24 +87,33 @@ If you'd rather not use the script, this is the whole idea in a few lines. The
 one-time normalisation step matters: a CRLF or a UTF-8 BOM makes the pod's
 `/bin/sh` fail on line 1.
 
+The push must feed the script into `oc exec`'s stdin as raw bytes — do **not** use
+`Start-Process -RedirectStandardInput` on Windows PowerShell 5.1, which can leave
+stdin empty so the file is never created (`sh: can't open '/tmp/.cea.sh'`). Use a
+`ProcessStartInfo` + `BaseStream.Write` push, which is what the drivers do:
+
 ```powershell
 # normalise the audit script to LF / no-BOM once
-$raw = Get-Content -Raw .\runtime\container-escape-audit.sh
-$lf  = $raw -replace "`r`n","`n" -replace "`r","`n"
+$lf  = (Get-Content -Raw .\container-escape-audit.sh) -replace "`r`n","`n" -replace "`r","`n"
 $tmp = Join-Path $env:TEMP 'cea.sh'
 [IO.File]::WriteAllText($tmp, $lf, (New-Object Text.UTF8Encoding($false)))
+$oc  = (Get-Command oc).Source
+
+function Push-PodFile($ns,$pod,$remote,$file) {
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName  = $oc
+  $psi.Arguments = "exec -i -n $ns $pod -- sh -c ""cat > $remote"""
+  $psi.RedirectStandardInput = $true; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+  $p = [System.Diagnostics.Process]::Start($psi)
+  $b = [IO.File]::ReadAllBytes($file); $p.StandardInput.BaseStream.Write($b,0,$b.Length); $p.StandardInput.Close(); $p.WaitForExit()
+}
 
 $ns = 'myproject'
 oc get pods -n $ns -o name | ForEach-Object {
   $pod = $_ -replace '^pod/',''
   Write-Host "=== $pod ==="
-  # push (Start-Process gives us stdin redirection PowerShell 5.1 otherwise lacks)
-  Start-Process oc -ArgumentList @('exec','-i','-n',$ns,$pod,'--','sh','-c','cat > /tmp/.cea.sh') `
-                   -RedirectStandardInput $tmp -NoNewWindow -Wait
-  # run read-only, save report
-  oc exec -n $ns $pod -- sh -c 'NET_PROBE=1 sh /tmp/.cea.sh' 2>&1 |
-    Out-File -Encoding utf8 "report-$pod.txt"
-  # cleanup
+  Push-PodFile $ns $pod '/tmp/.cea.sh' $tmp
+  oc exec -n $ns $pod -- sh -c 'NET_PROBE=1 sh /tmp/.cea.sh' 2>&1 | Out-File -Encoding utf8 "report-$pod.txt"
   oc exec -n $ns $pod -- rm -f /tmp/.cea.sh
 }
 ```
@@ -112,12 +121,20 @@ oc get pods -n $ns -o name | ForEach-Object {
 ### One pod, manually
 
 ```powershell
-$ns='myproject'; $pod='web-abc123'
-Start-Process oc -ArgumentList @('exec','-i','-n',$ns,$pod,'--','sh','-c','cat > /tmp/.cea.sh') `
-                 -RedirectStandardInput (Resolve-Path .\runtime\container-escape-audit.sh) -NoNewWindow -Wait
-oc exec -n $ns $pod -- sh -c 'sh /tmp/.cea.sh' 2>&1 | Out-File -Encoding utf8 report-$pod.txt
+$ns='myproject'; $pod='web-abc123'; $oc=(Get-Command oc).Source
+$lf=(Get-Content -Raw .\container-escape-audit.sh) -replace "`r`n","`n" -replace "`r","`n"
+$tmp="$env:TEMP\cea.sh"; [IO.File]::WriteAllText($tmp,$lf,(New-Object Text.UTF8Encoding($false)))
+$psi=New-Object System.Diagnostics.ProcessStartInfo
+$psi.FileName=$oc; $psi.Arguments="exec -i -n $ns $pod -- sh -c ""cat > /tmp/.cea.sh"""
+$psi.RedirectStandardInput=$true; $psi.UseShellExecute=$false; $psi.CreateNoWindow=$true
+$p=[System.Diagnostics.Process]::Start($psi); $b=[IO.File]::ReadAllBytes($tmp)
+$p.StandardInput.BaseStream.Write($b,0,$b.Length); $p.StandardInput.Close(); $p.WaitForExit()
+oc exec -n $ns $pod -- sh -c 'NET_PROBE=1 sh /tmp/.cea.sh' 2>&1 | Out-File -Encoding utf8 report-$pod.txt
 oc exec -n $ns $pod -- rm -f /tmp/.cea.sh
 ```
+
+(If the container has no shell, the push fails by design — audit it with
+`kubectl debug` instead, as in the distroless section below.)
 
 ---
 

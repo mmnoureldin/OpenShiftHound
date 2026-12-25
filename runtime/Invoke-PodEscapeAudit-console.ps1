@@ -51,6 +51,26 @@ function Get-PostureKey {
   return ("{0}~{1}~{2}~{3}~{4}~{5}~{6}~{7}~{8}~{9}" -f $sa, $scc, [bool]$sp.hostPID, [bool]$sp.hostNetwork, [bool]$sp.hostIPC, $priv, $capStr, $ruStr, $hpp, $imgStr)
 }
 
+function Push-PodFile {
+  param($ocPath, [string]$ns, [string]$pod, [string[]]$cArgs, [string]$localFile, [string]$remote)
+  $cPart = ''
+  if ($cArgs.Count -gt 0) { $cPart = ($cArgs -join ' ') }
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $ocPath
+  $psi.Arguments = "exec -i -n $ns $pod $cPart -- sh -c ""cat > $remote"""
+  $psi.RedirectStandardInput = $true
+  $psi.UseShellExecute = $false
+  $psi.CreateNoWindow = $true
+  try {
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    $bytes = [System.IO.File]::ReadAllBytes($localFile)
+    $proc.StandardInput.BaseStream.Write($bytes, 0, $bytes.Length)
+    $proc.StandardInput.Close()
+    $proc.WaitForExit()
+    return ($proc.ExitCode -eq 0)
+  } catch { return $false }
+}
+
 function Run-PodAudit {
   $oc = Resolve-Oc
   Write-Host "=== 0. PREFLIGHT ===" -ForegroundColor Cyan
@@ -122,9 +142,10 @@ function Run-PodAudit {
         $skip++; continue
       }
 
-      $pushArgs = @('exec','-i','-n',$ns,$pod) + $cArgs + @('--','sh','-c','cat > /tmp/.cea-audit.sh')
-      $proc = Start-Process -FilePath $oc -ArgumentList $pushArgs -RedirectStandardInput $tmpScript -NoNewWindow -Wait -PassThru
-      if ($proc.ExitCode -ne 0) { Write-Host "  [NOTE] push failed (exec RBAC/runtime) - skipping" -ForegroundColor Yellow; $fail++; continue }
+      $pushed = Push-PodFile $oc $ns $pod $cArgs $tmpScript '/tmp/.cea-audit.sh'
+      $landed = $false
+      if ($pushed) { if ((& $oc exec -n $ns $pod @cArgs -- sh -c 'test -s /tmp/.cea-audit.sh && echo ok' 2>$null) -match 'ok') { $landed = $true } }
+      if (-not $landed) { Write-Host "  [NOTE] script did not land in pod (exec RBAC, read-only /tmp, or no cat) - skipping" -ForegroundColor Yellow; $fail++; continue }
 
       $rpt = Join-Path $outDir ("report-{0}.txt" -f $label)
       & $oc exec -n $ns $pod @cArgs -- sh -c "NET_PROBE=$NetProbe sh /tmp/.cea-audit.sh" 2>&1 | Out-File -FilePath $rpt -Encoding utf8
