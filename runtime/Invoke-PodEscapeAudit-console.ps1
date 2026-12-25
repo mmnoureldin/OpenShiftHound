@@ -53,9 +53,14 @@ function Get-PostureKey {
 
 function Push-PodFile {
   param($ocPath, [string]$ns, [string]$pod, [string[]]$cArgs, [string]$localFile, [string]$remote)
-  # Method 1: oc cp (reliable; needs tar in the image; no stdin streaming).
-  & $ocPath cp $localFile "$ns/${pod}:$remote" @cArgs 2>$null
-  if ($LASTEXITCODE -eq 0) { return $true }
+  # Method 1: oc cp (reliable; needs tar). On Windows oc cp mis-reads the drive
+  # colon (C:\..) as pod:path, so cp a colon-free RELATIVE copy from the CWD.
+  $rel = 'osh-push-tmp.sh'
+  Copy-Item -LiteralPath $localFile -Destination $rel -Force -ErrorAction SilentlyContinue
+  & $ocPath cp $rel "$ns/${pod}:$remote" @cArgs 2>$null
+  $cpok = ($LASTEXITCODE -eq 0)
+  Remove-Item -LiteralPath $rel -ErrorAction SilentlyContinue
+  if ($cpok) { return $true }
   # Method 2 (fallback): raw bytes over `oc exec` stdin — needs only sh+cat.
   $cPart = ''
   if ($cArgs.Count -gt 0) { $cPart = ($cArgs -join ' ') }
