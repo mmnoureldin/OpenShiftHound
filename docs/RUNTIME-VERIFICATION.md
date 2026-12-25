@@ -153,8 +153,10 @@ namespace, so the audit sees the same caps, mounts, and SA token.
 
 ## The cluster-side pass
 
-After the in-pod reports, run the workstation audit per identity. It needs a
-POSIX shell (Linux/macOS/WSL/Git Bash on Windows); `jq` and `curl` are optional.
+After the in-pod reports, run the workstation audit per identity.
+
+**bash** (`openshift-cluster-audit.sh`) — needs a POSIX shell (Linux/macOS/WSL/Git
+Bash on Windows); `jq` and `curl` are optional:
 
 ```sh
 # with the token the driver fetched
@@ -164,6 +166,21 @@ POSIX shell (Linux/macOS/WSL/Git Bash on Windows); `jq` and `curl` are optional.
 ./runtime/openshift-cluster-audit.sh -n myproject --loud    # wildcard-SA sweep
 ./runtime/openshift-cluster-audit.sh -n myproject --admin   # dangling SA references
 ```
+
+**PowerShell, no bash needed** (`Invoke-ClusterAudit.ps1`) — a native port using
+only `oc` (JSON parsed with `ConvertFrom-Json`, no `jq`). Paste-safe or run as a
+file; edit the settings block at the top (`$Namespace`, optional `$Pod`,
+`$TokenFile`, `$Loud`, `$Admin`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\runtime\Invoke-ClusterAudit.ps1
+```
+
+This is the Windows-only path when you have `oc` but no bash/WSL. It covers the
+same checks: recon, OAuth metadata, current-identity + token RBAC matrix (incl.
+CSR approve/sign and oauthaccesstokens), pod context, SCC surface, PSA labels,
+cluster-admin + broad-group bindings, routes/NodePort/webhooks, and NetworkPolicy
+coverage.
 
 ---
 
