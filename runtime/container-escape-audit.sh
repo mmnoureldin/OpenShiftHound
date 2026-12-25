@@ -6,7 +6,8 @@
 #   runtime CVE awareness (runc CVE-2019-5736, CVE-2024-21626 "Leaky Vessels");
 #   PwnKit (CVE-2021-4034 pkexec); Looney Tunables (CVE-2023-4911 glibc);
 #   GameOver(lay) (CVE-2023-2640/32629); ambient/inheritable capability verdicts;
-#   co-tenant /proc/*/environ scan; widened Dirty Pipe window (5.16.0-5.16.10).
+#   co-tenant /proc/*/environ scan; widened Dirty Pipe window (5.16.0-5.16.10);
+#   nc-based kubelet/metadata reachability fallback when curl is absent.
 # v1.3 additions: /proc/1/root host-filesystem probe (dev:inode comparison vs /,
 #   cap-aware severity — from the asfaleia-tech OpenShift pentest guide), and
 #   pairing with openshift-cluster-audit.sh (workstation-side companion script).
@@ -65,6 +66,27 @@ note() { printf '[NOTE] %s\n' "$*"; }
 
 have() { command -v "$1" >/dev/null 2>&1; }
 isnum() { case "$1" in ''|*[!0-9]*) return 1;; *) return 0;; esac; }
+
+# default_gw: node gateway IP from /proc/net/route (hex, little-endian) — no tools
+# beyond awk/cut. Used by the kubelet reachability probes.
+default_gw() {
+  _g=$(awk '$2=="00000000" && $3!="00000000"{print $3; exit}' /proc/net/route 2>/dev/null)
+  [ -n "$_g" ] && [ ${#_g} -eq 8 ] || return 1
+  printf '%d.%d.%d.%d' 0x$(printf '%s' "$_g" | cut -c7-8) 0x$(printf '%s' "$_g" | cut -c5-6) \
+                       0x$(printf '%s' "$_g" | cut -c3-4) 0x$(printf '%s' "$_g" | cut -c1-2)
+}
+# tcp_open HOST PORT [timeout] -> 0 if a TCP connection succeeds. Read-only: it
+# connects and closes, sending no data. Tries nc (BSD/nmap -z, then busybox via
+# timeout), then bash /dev/tcp. A fallback for when curl is not in the image.
+tcp_open() {
+  _h=$1; _p=$2; _t=${3:-3}
+  if have nc; then
+    nc -z -w "$_t" "$_h" "$_p" >/dev/null 2>&1 && return 0
+    have timeout && timeout "$_t" nc "$_h" "$_p" </dev/null >/dev/null 2>&1 && return 0
+  fi
+  [ -n "$BASH_VERSION" ] && ( exec 3<>"/dev/tcp/$_h/$_p" ) >/dev/null 2>&1 && return 0
+  return 1
+}
 
 hex2dec() {
   h=$1; v=0; i=1; n=${#h}
@@ -689,6 +711,23 @@ if [ -r "$SA/token" ]; then
     kubectl --token="$(cat "$SA/token" 2>/dev/null)" -n "$NS" auth can-i --list 2>/dev/null | grep -q '\*' && crit "kubectl auth can-i shows wildcard permissions: privileged-pod escape likely"
   else
     note "no curl/kubectl in container: run RBAC checks from a box that has kubectl with this token (or check kubelet RBAC bindings from outside)"
+  fi
+  # nc reachability fallback: without curl we can't speak TLS/bearer, but we can
+  # still flag OPEN node/kubelet/metadata TCP ports (a real exposure signal).
+  if [ "${NET_PROBE:-1}" != "0" ] && ! have curl; then
+    if have nc || [ -n "$BASH_VERSION" ]; then
+      GW=$(default_gw)
+      if [ -n "$GW" ]; then
+        say "nc reachability probe of node gateway $GW (no curl; port-open only — verify manually):"
+        tcp_open "$GW" 10250 3 && high "kubelet port :10250 OPEN on node $GW: authenticated kubelet API reachable (needs a token to exploit; curl/kubectl absent here)"
+        tcp_open "$GW" 10255 3 && crit "kubelet READ-ONLY port :10255 OPEN on node $GW: likely anonymous node-wide pod listing — confirm: GET http://$GW:10255/pods"
+      else
+        say "no default gateway found; kubelet reachability probe skipped"
+      fi
+      tcp_open 169.254.169.254 80 3 && med "cloud metadata 169.254.169.254:80 reachable (nc): node IAM credential-theft vector — verify firewall / IMDSv2 hop-limit"
+    else
+      note "no curl, nc or bash /dev/tcp: cannot probe node network reachability from here"
+    fi
   fi
 else
   say "no Kubernetes service-account token mounted (not a k8s pod, or automountServiceAccountToken=false)"
