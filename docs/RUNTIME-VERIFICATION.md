@@ -68,6 +68,12 @@ PowerShell 5.1+.
 .\runtime\Invoke-PodEscapeAudit.ps1 -AllNamespaces -ByPosture -NetProbe 0 -DryRun
 ```
 
+**Console-paste variant:** if you'd rather paste the driver straight into a
+PowerShell window than run a file, use `Invoke-PodEscapeAudit-console.ps1` — same
+driver with no `param()` block (paste-safe), settings as editable variables at the
+top, and all audit options on by default. `cd` into `runtime\` first so it finds
+`container-escape-audit.sh`, then paste the whole block.
+
 Reports are written as `oc-audit-<ns>\report-<pod>.txt`; the driver prints the
 `CRIT`/`HIGH` lines across all of them at the end. Triage one report with:
 
