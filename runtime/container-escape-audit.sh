@@ -484,14 +484,18 @@ if [ "$FINDAVAIL" -eq 1 ]; then
   # Looney Tunables (CVE-2023-4911): glibc GLIBC_TUNABLES overflow -> local root.
   # Needs glibc 2.34-2.38 AND a SUID binary to exec, and only bites if SUID elevates.
   if [ "$NNP" != "1" ] && [ -n "$SUIDS" ]; then
-    GLV=$(ldd --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)
-    if [ -n "$GLV" ]; then
-      GLMAJ=${GLV%%.*}; GLMIN=${GLV#*.}
-      if isnum "$GLMAJ" && isnum "$GLMIN" && [ "$GLMAJ" -eq 2 ] && [ "$GLMIN" -ge 34 ] && [ "$GLMIN" -le 38 ]; then
-        high "glibc $GLV in Looney Tunables window (CVE-2023-4911) AND SUID binaries exist: GLIBC_TUNABLES local-root (verify distro backport)"
-      else
-        say "glibc $GLV (outside the CVE-2023-4911 2.34-2.38 window)"
+    if have ldd; then
+      GLV=$(ldd --version 2>/dev/null | head -1 | grep -oE '[0-9]+\.[0-9]+' | head -1)
+      if [ -n "$GLV" ]; then
+        GLMAJ=${GLV%%.*}; GLMIN=${GLV#*.}
+        if isnum "$GLMAJ" && isnum "$GLMIN" && [ "$GLMAJ" -eq 2 ] && [ "$GLMIN" -ge 34 ] && [ "$GLMIN" -le 38 ]; then
+          high "glibc $GLV in Looney Tunables window (CVE-2023-4911) AND SUID binaries exist: GLIBC_TUNABLES local-root (verify distro backport)"
+        else
+          say "glibc $GLV (outside the CVE-2023-4911 2.34-2.38 window)"
+        fi
       fi
+    else
+      note "ldd absent (musl/minimal image?): can't check glibc for Looney Tunables (CVE-2023-4911) — verify 2.34-2.38 manually since SUID binaries exist (musl images are not affected)"
     fi
   fi
 else
@@ -711,9 +715,11 @@ if [ -r "$SA/token" ] && have curl && [ -n "$KUBERNETES_SERVICE_HOST" ] && [ -n 
   # --- identity: oc whoami / oc whoami -z equivalent (token claims, no secret printed)
   TP=$(cut -d. -f2 "$SA/token" 2>/dev/null | tr '_-' '/+')
   case $((${#TP} % 4)) in 2) TP="${TP}==";; 3) TP="${TP}=";; esac
-  JP=$(printf '%s' "$TP" | base64 -d 2>/dev/null)
+  JP=""; have base64 && JP=$(printf '%s' "$TP" | base64 -d 2>/dev/null)
   if [ -n "$JP" ]; then
     say "token identity (oc whoami -z equivalent): sa=$(printf '%s' "$JP" | grep -o '"serviceaccount":{"name":"[^"]*"' | head -1 | cut -d'"' -f6) ns=$(printf '%s' "$JP" | grep -o '"namespace":"[^"]*"' | head -1 | cut -d'"' -f4)"
+  else
+    have base64 || note "base64 absent: skipping JWT claim decode (identity still inferred from SSAR / users/~ below)"
   fi
   UJ=$(curl -sk --max-time 8 -H "Authorization: Bearer $TOK" "$API/apis/user.openshift.io/v1/users/~" 2>/dev/null | head -c 500)
   if printf '%s' "$UJ" | grep -q '"kind":"User"'; then
@@ -864,18 +870,22 @@ if [ -d /var/run/secrets ] && [ "$FINDAVAIL" -eq 1 ]; then
   done
 fi
 # 3) content scan of config/env files for secret-looking values (MASKED preview)
-PAT='AKIA|ASIA|BEGIN [A-Z ]*PRIVATE KEY|ghp_|gho_|github_pat_|xox[baprs]-|AIza|eyJ[A-Za-z0-9_-]{10}|password|passwd|secret|token|api[_-]?key|client[_-]?secret'
+# PAT stays ERE without interval quantifiers ({n}) so it also runs under busybox grep.
+PAT='AKIA|ASIA|BEGIN [A-Z ]*PRIVATE KEY|ghp_|gho_|github_pat_|xox[baprs]-|AIza|eyJ[A-Za-z0-9]|password|passwd|secret|token|api[_-]?key|client[_-]?secret'
 SCANDIRS="/etc /config /app /opt /srv /var/run/configmaps $HM"
 if [ "$FINDAVAIL" -eq 1 ]; then
   CFGF=$(find $SCANDIRS -maxdepth 4 -type f \( -name '*.env' -o -name '*.properties' -o -name '*.conf' -o -name '*.cfg' -o -name '*.ini' -o -name '*.yaml' -o -name '*.yml' -o -name '*.json' -o -name '*.toml' \) 2>/dev/null | head -200)
   HITS=0
   for cf in $CFGF; do
     [ -r "$cf" ] || continue
-    if grep -aEiq "$PAT" "$cf" 2>/dev/null; then
+    # no -a (busybox grep lacks it); we only scan text config files anyway.
+    if grep -Eiq "$PAT" "$cf" 2>/dev/null; then
       HITS=$((HITS+1))
-      grep -aEin "$PAT" "$cf" 2>/dev/null | head -3 | while IFS= read -r ln; do
-        key=$(printf '%s' "$ln" | sed -E 's/^[0-9]+:[[:space:]]*//; s/[[:space:]]*[:=].*$//' | cut -c1-40)
-        val=$(printf '%s' "$ln" | sed -E 's/^[0-9]+:[^:=]*[:=][[:space:]"'\'']*//' | cut -c1-80)
+      # key/value split done with cut + POSIX parameter expansion (no sed -E).
+      grep -Ein "$PAT" "$cf" 2>/dev/null | head -3 | while IFS= read -r ln; do
+        rest=${ln#*:}                                   # drop grep's "N:" line-number prefix
+        key=$(printf '%s' "$rest" | cut -d= -f1 | cut -d: -f1 | cut -c1-40)
+        val=${rest#"$key"}; val=${val#[:=]}; val=${val# }   # strip key, one delimiter, one space
         printf '  [HIGH] hardcoded secret candidate: %s : %s = %s\n' "$cf" "$key" "$(mask "$val")"
       done
     fi
